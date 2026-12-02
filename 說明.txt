@@ -1,0 +1,50 @@
+BOM 與批次需求計劃實驗室｜架設說明
+====================================
+
+【檔案】
+index.html     Google 登入
+join.html      學生選組（選定後不能自己改）
+group.html     組別資料：產品、組員姓名學號
+bom.html       料件主檔＋BOM 結構＋樹狀圖檢查
+lrp.html       批次需求計劃（10,000 台訂單）
+teacher.html   老師後台：課程設定、各組總覽、物料參數、情境題、帳號
+common.js / lrp.js / style.css / firebase-config.js
+firestore-rules.txt   Firestore 規則
+
+【一、建立新的 Firebase 專案】
+1. console.firebase.google.com → 新增專案（例：bom-lab）
+2. 建立「網頁應用程式」，複製 firebaseConfig，貼到 firebase-config.js
+   （保留最前面的 export）
+3. Authentication → 登入方式 → 啟用「Google」
+4. Firestore Database → 建立資料庫（正式版模式）
+
+【二、改成老師自己的 Email（兩個地方都要改）】
+1. firebase-config.js：TEACHER_EMAILS = ["你的email@gmail.com"]
+2. firestore-rules.txt：isTeacher() 裡的 'teacher@gmail.com'
+   改好後，整段貼到 Firestore → 規則 → 發布
+   （請從 txt 檔複製，不要從網頁複製，以免出現怪空白）
+
+【三、放到 GitHub Pages】
+1. 新建 repo（例：bom-lab），上傳所有檔案（是檔案，不是資料夾）
+2. Settings → Pages → Deploy from a branch → main /(root) → Save
+3. 網址：https://帳號.github.io/bom-lab/
+4. 回 Firebase → Authentication → 設定 → 授權網域 → 加入「帳號.github.io」
+※ 不能直接雙擊 html 開啟，一定要用 https 網址
+
+【四、上課流程】
+老師：先登入 → 課程設定（組數、訂單 10000、交期、模擬日期）→ 儲存
+學生：Google 登入 → 選組 → 填產品與組員 → 建料件與 BOM → 執行批次需求計劃
+老師：後台選組 → 改庫存／前置天數／最低採購量／批量，或用情境工具
+      （前置＋N 天、庫存隨機、批量…）→ 寫情境說明 → 儲存
+學生：重新執行，比較「買什麼、買多少、何時下單」的變化
+
+【五、計算規則（教學簡化）】
+淨需求 = 毛需求 − 庫存（小於 0 取 0）
+建議量 = 淨需求，不足最低採購量補足，再補成批量的整數倍
+下單／開工日 = 需用日 − 前置天數；下階需用日 = 上階開工日
+狀態：已過期（下單日早於模擬日期）、緊急（3 天內）、正常、庫存足夠
+日曆天計算，不排除假日，不考慮在途量與安全存量。
+
+【權限】
+學生只能看、改自己組的資料；庫存、前置、最低採購量、批量只有老師能改。
+學生選錯組：老師在後台「登入帳號」按「移出」，學生重新登入再選。

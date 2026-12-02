@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>選擇組別｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="card narrow">
+    <h2>選擇你的組別</h2>
+    <p class="muted">同一組的每位同學都用自己的 Google 帳號登入，選同一個組別，就會看到同一份資料。</p>
+    <label for="gid">組別</label>
+    <select id="gid"></select>
+    <button id="btnJoin">加入這一組</button>
+    <p class="note">選定後不能自己更改，選錯請找老師。</p>
+    <div id="msg" class="msg"></div>
+  </section>
+</main>
+<script type="module">
+import { requirePage, db, doc, setDoc, serverTimestamp, getSettings, groupIds, groupLabel, showMsg, errorText } from "./common.js";
+
+const { user, profile, isTeacher } = await requirePage({ needGroup: false });
+if (isTeacher) location.href = "teacher.html";
+else if (profile && profile.group) location.href = "group.html";
+
+const settings = await getSettings();
+document.getElementById("gid").innerHTML = groupIds(settings.groupCount)
+  .map(g => `<option value="${g}">${groupLabel(g)}</option>`).join("");
+
+document.getElementById("btnJoin").onclick = async () => {
+  const gid = document.getElementById("gid").value;
+  if (!confirm(`確定加入${groupLabel(gid)}？加入後不能自己更改。`)) return;
+  try {
+    await setDoc(doc(db, "users", user.uid), {
+      email: user.email, name: user.displayName || user.email, group: gid, joinedAt: serverTimestamp()
+    });
+    location.href = "group.html";
+  } catch (err) {
+    showMsg("msg", errorText(err), "err");
+  }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>老師後台｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main class="wide">
+
+  <!-- ===== 課程設定 ===== -->
+  <section class="card">
+    <h2>課程設定</h2>
+    <div class="row">
+      <div><label for="sCount">組數</label><input id="sCount" type="number" min="1" max="30"></div>
+      <div><label for="sQty">訂單數量（每組相同）</label><input id="sQty" type="number" min="1"></div>
+      <div><label for="sDue">交期</label><input id="sDue" type="date"></div>
+      <div><label for="sSim">今天（模擬日期）</label><input id="sSim" type="date"></div>
+      <div><label for="sLeadBuy">預設採購前置（天）</label><input id="sLeadBuy" type="number" min="0"></div>
+      <div><label for="sLeadMake">預設自製前置（天）</label><input id="sLeadMake" type="number" min="0"></div>
+    </div>
+    <button id="btnSaveSettings">儲存設定</button>
+    <button id="btnToday" class="secondary" type="button">模擬日期設為今天</button>
+    <div id="setMsg" class="msg"></div>
+  </section>
+
+  <!-- ===== 各組總覽 ===== -->
+  <section class="card">
+    <h2>各組總覽</h2>
+    <button id="btnRefresh" class="secondary small" type="button">重新整理</button>
+    <div class="table-wrap"><table>
+      <thead><tr><th>組別</th><th>產品</th><th class="num">組員</th><th class="num">登入帳號</th><th class="num">料件</th><th class="num">BOM 行</th>
+        <th>最近計算</th><th class="num">採購／製令</th><th class="num">已過期</th><th>開啟</th></tr></thead>
+      <tbody id="overview"><tr><td colspan="10">讀取中…</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <!-- ===== 物料參數與情境 ===== -->
+  <section class="card">
+    <h2>物料參數與情境題</h2>
+    <div class="row">
+      <div><label for="pg">選擇組別</label><select id="pg"></select></div>
+      <div style="flex:3"><label>產品與組員</label><p id="pgInfo" class="muted" style="margin:0"></p></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th><input type="checkbox" id="chkAll" style="width:auto"></th><th>料號</th><th>名稱</th><th>來源</th><th>單位</th>
+        <th class="num">庫存</th><th class="num">前置天數</th><th class="num">最低採購量</th><th class="num">批量</th></tr></thead>
+      <tbody id="params"></tbody>
+    </table></div>
+    <p class="muted">空白＝使用預設值（庫存 0、前置用課程預設、最低採購量 0、批量 1）。修改後記得按「儲存參數」。</p>
+
+    <h2 style="margin-top:16px">情境工具（套用到勾選的料件）</h2>
+    <div class="row">
+      <div><label for="scAct">動作</label>
+        <select id="scAct">
+          <option value="leadAdd">前置天數 ＋ N 天（供應商延誤）</option>
+          <option value="leadSet">前置天數設為 N 天</option>
+          <option value="stockPct">庫存 × N%（盤虧、品質不良）</option>
+          <option value="stockSet">庫存設為 N</option>
+          <option value="moqSet">最低採購量設為 N</option>
+          <option value="lotSet">批量設為 N</option>
+          <option value="stockRand">庫存隨機：需求量的 0～N%（快速出題）</option>
+        </select>
+      </div>
+      <div><label for="scN">N</label><input id="scN" type="number" value="7"></div>
+      <div style="display:flex;align-items:flex-end"><button id="btnApply" class="secondary" type="button">套用到勾選料件</button></div>
+    </div>
+    <label for="note">給這一組的情境說明（會顯示在學生的批次需求計劃頁）</label>
+    <input id="note" placeholder="例如 彈簧供應商颱風停工，前置天數延長 7 天，請重新計算並提出因應">
+    <button id="btnSaveParams">儲存參數與說明</button>
+    <div id="paramMsg" class="msg"></div>
+  </section>
+
+  <!-- ===== 組員帳號 ===== -->
+  <section class="card">
+    <h2>這一組的登入帳號</h2>
+    <p class="muted">學生選錯組時，按「移出」後請學生重新登入選組。</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Google 名稱</th><th>Email</th><th>加入時間</th><th></th></tr></thead>
+      <tbody id="accounts"></tbody>
+    </table></div>
+    <div id="accMsg" class="msg"></div>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, db, doc, setDoc, getDoc, getDocs, deleteDoc, collection, query, where, writeBatch, serverTimestamp,
+  getSettings, loadGroup, groupIds, groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser
+} from "./common.js";
+import { runLRP } from "./lrp.js";
+
+await requirePage({ teacherOnly: true, needGroup: false });
+const $ = id => document.getElementById(id);
+let settings = await getSettings();
+let cur = null;   // 目前選的組：{ gid, group, items, bom }
+
+// ---------------- 課程設定 ----------------
+function fillSettings() {
+  $("sCount").value = settings.groupCount; $("sQty").value = settings.orderQty;
+  $("sDue").value = settings.dueDate; $("sSim").value = settings.simDate;
+  $("sLeadBuy").value = settings.leadBuy; $("sLeadMake").value = settings.leadMake;
+}
+fillSettings();
+$("btnToday").onclick = () => { $("sSim").value = new Date().toISOString().slice(0, 10); };
+$("btnSaveSettings").onclick = async () => {
+  const s = {
+    groupCount: Number($("sCount").value), orderQty: Number($("sQty").value),
+    dueDate: $("sDue").value, simDate: $("sSim").value,
+    leadBuy: Number($("sLeadBuy").value), leadMake: Number($("sLeadMake").value)
+  };
+  if (!(s.groupCount >= 1) || !(s.orderQty >= 1) || !s.dueDate || !s.simDate) return showMsg("setMsg", "請填完整", "err");
+  try {
+    await setDoc(doc(db, "settings", "app"), { ...s, updatedAt: serverTimestamp() }, { merge: true });
+    settings = await getSettings();
+    showMsg("setMsg", "已儲存。學生重新整理頁面、重新計算後就會套用", "ok");
+    fillGroupSelect(); loadOverview();
+  } catch (err) { showMsg("setMsg", errorText(err), "err"); }
+};
+
+// ---------------- 各組總覽 ----------------
+async function loadOverview() {
+  const gids = groupIds(settings.groupCount);
+  const rows = await Promise.all(gids.map(async gid => {
+    try {
+      const [d, res, users] = await Promise.all([
+        loadGroup(gid),
+        getDoc(doc(db, "groups", gid, "results", "latest")),
+        getDocs(query(collection(db, "users"), where("group", "==", gid)))
+      ]);
+      return { gid, ...d, res: res.exists() ? res.data() : null, users: users.size };
+    } catch (err) { return { gid, error: errorText(err) }; }
+  }));
+  $("overview").innerHTML = rows.map(r => {
+    if (r.error) return `<tr><td>${groupLabel(r.gid)}</td><td colspan="9" class="muted">${esc(r.error)}</td></tr>`;
+    const g = r.group, s = r.res && r.res.summary;
+    const stale = r.res && r.res.simDate !== settings.simDate ? '<br><span class="muted">日期已變更，需重算</span>' : "";
+    const q = "?g=" + r.gid;
+    return `<tr>
+      <td>${groupLabel(r.gid)}</td>
+      <td>${g.productName ? esc(g.productCode + " " + g.productName) : '<span class="muted">未填</span>'}</td>
+      <td class="num">${(g.members || []).length}</td><td class="num">${r.users}</td>
+      <td class="num">${r.items.length}</td><td class="num">${r.bom.length}</td>
+      <td>${r.res ? fmtTime(r.res.runAt) + stale : '<span class="muted">尚未計算</span>'}</td>
+      <td class="num">${s ? s.buy + "／" + s.make : "—"}</td>
+      <td class="num">${s ? (s.over ? `<b style="color:var(--warn)">${s.over}</b>` : 0) : "—"}</td>
+      <td><a href="group.html${q}">組別</a>｜<a href="bom.html${q}">BOM</a>｜<a href="lrp.html${q}">計算</a></td></tr>`;
+  }).join("");
+}
+$("btnRefresh").onclick = loadOverview;
+
+// ---------------- 物料參數 ----------------
+function fillGroupSelect() {
+  const keep = $("pg").value;
+  $("pg").innerHTML = groupIds(settings.groupCount).map(g => `<option value="${g}">${groupLabel(g)}</option>`).join("");
+  if (keep) $("pg").value = keep;
+}
+fillGroupSelect();
+
+const val = v => (v === undefined || v === null) ? "" : v;
+async function loadParams() {
+  const gid = $("pg").value;
+  try {
+    cur = { gid, ...(await loadGroup(gid)) };
+  } catch (err) { return showMsg("paramMsg", errorText(err), "err"); }
+  const g = cur.group;
+  $("pgInfo").textContent = g.productName
+    ? `${g.productCode} ${g.productName}｜組員：${(g.members || []).map(m => m.name + "（" + m.sid + "）").join("、") || "未填"}`
+    : "這一組還沒填產品資料";
+  $("note").value = g.teacherNote || "";
+  $("params").innerHTML = cur.items.map(it => `
+    <tr data-code="${esc(it.code)}">
+      <td><input type="checkbox" class="pick" style="width:auto"></td>
+      <td>${esc(it.code)}</td><td>${esc(it.name)}</td><td>${esc(it.type)}</td><td>${esc(it.unit)}</td>
+      <td class="num"><input data-f="stock" type="number" min="0" step="any" value="${val(it.stock)}"></td>
+      <td class="num"><input data-f="leadTime" type="number" min="0" value="${val(it.leadTime)}" placeholder="${it.type === "採購" ? settings.leadBuy : settings.leadMake}"></td>
+      <td class="num"><input data-f="moq" type="number" min="0" value="${val(it.moq)}"></td>
+      <td class="num"><input data-f="lot" type="number" min="1" value="${val(it.lot)}"></td>
+    </tr>`).join("") || '<tr><td colspan="9">這一組還沒有料件</td></tr>';
+  $("chkAll").checked = false;
+  await loadAccounts();
+}
+$("pg").onchange = loadParams;
+$("chkAll").onchange = () => document.querySelectorAll(".pick").forEach(c => c.checked = $("chkAll").checked);
+
+// 情境工具：只改畫面上的數字，按「儲存參數」才寫入
+$("btnApply").onclick = () => {
+  const act = $("scAct").value, n = Number($("scN").value);
+  const picked = [...document.querySelectorAll("#params tr")].filter(tr => tr.querySelector(".pick")?.checked);
+  if (!picked.length) return showMsg("paramMsg", "請先勾選要套用的料件", "err");
+  // 隨機庫存需要每個料件的毛需求：用目前參數試算一次（庫存視為 0）
+  let grossOf = {};
+  if (act === "stockRand") {
+    const zero = cur.items.map(i => ({ ...i, stock: 0 }));
+    const r = runLRP({ productCode: cur.group.productCode, orderQty: settings.orderQty, dueDate: settings.dueDate,
+      simDate: settings.simDate, items: zero, bom: cur.bom, defaults: settings });
+    if (r.errors.length) return showMsg("paramMsg", "這一組的 BOM 有錯誤，無法試算：" + r.errors[0], "err");
+    r.rows.forEach(x => grossOf[x.code] = x.gross);
+  }
+  for (const tr of picked) {
+    const get = f => tr.querySelector(`[data-f="${f}"]`);
+    const type = tr.children[3].textContent;
+    const lead = get("leadTime"), stock = get("stock");
+    if (act === "leadAdd") lead.value = Number(lead.value || (type === "採購" ? settings.leadBuy : settings.leadMake)) + n;
+    if (act === "leadSet") lead.value = n;
+    if (act === "stockPct") stock.value = Math.floor(Number(stock.value || 0) * n / 100);
+    if (act === "stockSet") stock.value = n;
+    if (act === "moqSet") get("moq").value = n;
+    if (act === "lotSet") get("lot").value = Math.max(1, n);
+    if (act === "stockRand") stock.value = Math.floor((grossOf[tr.dataset.code] || 0) * Math.random() * n / 100);
+  }
+  showMsg("paramMsg", `已套用到 ${picked.length} 項料件（尚未儲存）`, "ok");
+};
+
+$("btnSaveParams").onclick = async () => {
+  if (!cur) return;
+  const batch = writeBatch(db);
+  for (const tr of document.querySelectorAll("#params tr[data-code]")) {
+    const num = f => { const v = tr.querySelector(`[data-f="${f}"]`).value; return v === "" ? null : Number(v); };
+    batch.update(doc(db, "groups", cur.gid, "items", tr.dataset.code), {
+      stock: num("stock"), leadTime: num("leadTime"), moq: num("moq"), lot: num("lot"),
+      updatedBy: currentUser.email, updatedAt: serverTimestamp()
+    });
+  }
+  batch.set(doc(db, "groups", cur.gid), { teacherNote: $("note").value.trim() }, { merge: true });
+  try {
+    await batch.commit();
+    showMsg("paramMsg", `已儲存${groupLabel(cur.gid)}的參數。請學生重新執行批次需求計劃`, "ok");
+    await loadParams(); loadOverview();
+  } catch (err) { showMsg("paramMsg", errorText(err), "err"); }
+};
+
+// ---------------- 組員帳號 ----------------
+async function loadAccounts() {
+  const snap = await getDocs(query(collection(db, "users"), where("group", "==", cur.gid)));
+  $("accounts").innerHTML = snap.docs.map(d => {
+    const u = d.data();
+    return `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${fmtTime(u.joinedAt)}</td>
+      <td><button class="small danger" data-out="${esc(d.id)}">移出</button></td></tr>`;
+  }).join("") || '<tr><td colspan="4">還沒有人加入這一組</td></tr>';
+  document.querySelectorAll("[data-out]").forEach(b => b.onclick = async () => {
+    if (!confirm("確定把這個帳號移出這一組？")) return;
+    try { await deleteDoc(doc(db, "users", b.dataset.out)); await loadAccounts(); showMsg("accMsg", "已移出，請學生重新登入選組", "ok"); }
+    catch (err) { showMsg("accMsg", errorText(err), "err"); }
+  });
+}
+
+loadOverview();
+loadParams();
+</script>
+</body>
+</html>

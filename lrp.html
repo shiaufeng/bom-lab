@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批次需求計劃｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main class="wide">
+  <section class="card">
+    <h2 id="title">批次需求計劃</h2>
+    <div class="row">
+      <div><label>產品</label><p id="oProduct" style="margin:0"></p></div>
+      <div><label>訂單數量</label><p id="oQty" style="margin:0"></p></div>
+      <div><label>交期</label><p id="oDue" style="margin:0"></p></div>
+      <div><label>今天（模擬日期）</label><p id="oSim" style="margin:0"></p></div>
+    </div>
+    <div id="teacherNote" class="note hidden"></div>
+    <button id="btnRun">執行批次需求計劃</button>
+    <span id="lastRun" class="muted"></span>
+    <div id="msg" class="msg"></div>
+    <details style="margin-top:12px">
+      <summary>系統怎麼算？</summary>
+      <div class="formula">
+        ① 依低階碼由上往下逐階展開（共用料等到最低階才合併計算）<br>
+        ② 淨需求 ＝ 毛需求 − 庫存（小於 0 取 0）<br>
+        ③ 建議量 ＝ 淨需求，不足最低採購量補到最低量，再補成批量的整數倍<br>
+        ④ 開工日／下單日 ＝ 需用日 − 前置天數；下階的需用日 ＝ 上階的開工日<br>
+        ⑤ 下階毛需求 ＋＝ 上階建議量 × 用量
+      </div>
+      <p class="muted">教學簡化：日曆天計算、不排除假日、不考慮在途量與安全存量。庫存與前置天數由老師設定。</p>
+    </details>
+  </section>
+
+  <div id="stats" class="stats"></div>
+
+  <section class="card">
+    <h2>計算結果</h2>
+    <p class="muted">橘紅色＝下單日已經過了；黃色＝3 天內要下單；灰色＝庫存足夠不用補。</p>
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th>階</th><th>料號</th><th>名稱</th><th>來源</th>
+        <th class="num">毛需求</th><th class="num">庫存</th><th class="num">淨需求</th><th class="num">建議量</th><th>單位</th>
+        <th class="num">前置</th><th>需用日</th><th>開工／下單日</th><th>動作</th><th>狀態</th>
+      </tr></thead>
+      <tbody id="list"><tr><td colspan="14">按「執行批次需求計劃」開始計算</td></tr></tbody>
+    </table></div>
+    <div id="warn"></div>
+    <button id="btnCsv" class="secondary" type="button">匯出結果（CSV）</button>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, db, doc, setDoc, getDoc, serverTimestamp, getSettings, loadGroup,
+  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, downloadCsv, currentUser
+} from "./common.js";
+import { runLRP, diffDays } from "./lrp.js";
+
+const { gid } = await requirePage();
+const settings = await getSettings();
+const $ = id => document.getElementById(id);
+let data = await loadGroup(gid);
+let result = null;
+
+$("title").textContent = `${groupLabel(gid)}｜批次需求計劃`;
+$("oProduct").textContent = data.group.productCode ? `${data.group.productCode} ${data.group.productName}` : "（尚未設定）";
+$("oQty").textContent = fmtNum(settings.orderQty) + " " + (data.group.productUnit || "台");
+$("oDue").textContent = settings.dueDate;
+$("oSim").textContent = settings.simDate;
+if (data.group.teacherNote) {
+  $("teacherNote").textContent = "老師的情境說明：" + data.group.teacherNote;
+  $("teacherNote").classList.remove("hidden");
+}
+try {
+  const last = await getDoc(doc(db, "groups", gid, "results", "latest"));
+  if (last.exists()) $("lastRun").textContent = "　上次計算：" + fmtTime(last.data().runAt) + "（" + (last.data().runBy || "") + "）";
+} catch (e) { /* 沒有上次結果 */ }
+
+const typeClass = t => t === "成品" ? "t-FG" : t === "自製" ? "t-MAKE" : "t-BUY";
+const statusClass = { "已過期": ["s-over", "p-over"], "緊急": ["s-urgent", "p-urgent"], "正常": ["", "p-normal"], "庫存足夠": ["s-ok", "p-ok"] };
+
+function render() {
+  const rows = result.rows;
+  const act = rows.filter(r => r.planned > 0);
+  const buys = act.filter(r => r.type === "採購"), makes = act.filter(r => r.type !== "採購");
+  const over = act.filter(r => r.status === "已過期"), urgent = act.filter(r => r.status === "緊急");
+  const firstBuy = buys.map(r => r.startDate).sort()[0];
+  $("stats").innerHTML = `
+    <div class="stat">展開料件<b>${rows.length}</b></div>
+    <div class="stat">要採購<b>${buys.length} 項</b></div>
+    <div class="stat">要開製令<b>${makes.length} 項</b></div>
+    <div class="stat ${over.length ? "bad" : ""}">已過期<b>${over.length} 項</b></div>
+    <div class="stat ${urgent.length ? "bad" : ""}">3 天內要下單<b>${urgent.length} 項</b></div>
+    <div class="stat ${firstBuy && firstBuy < settings.simDate ? "bad" : ""}">最早下單日<b>${firstBuy || "—"}</b></div>`;
+  $("list").innerHTML = rows.map(r => {
+    const [rc, pc] = statusClass[r.status];
+    const late = r.status === "已過期" ? `（晚 ${diffDays(settings.simDate, r.startDate)} 天）` : "";
+    return `<tr class="${rc}">
+      <td>${r.level}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td>
+      <td><span class="pill ${typeClass(r.type)}">${esc(r.type)}</span></td>
+      <td class="num">${fmtNum(r.gross)}</td><td class="num">${fmtNum(r.stock)}</td>
+      <td class="num">${fmtNum(r.net)}</td><td class="num"><b>${fmtNum(r.planned)}</b></td><td>${esc(r.unit)}</td>
+      <td class="num">${r.lead} 天</td><td>${esc(r.needDate)}</td><td><b>${esc(r.startDate)}</b></td>
+      <td>${esc(r.action)}</td><td><span class="pill ${pc}">${esc(r.status)}</span>${late}</td></tr>`;
+  }).join("");
+  const w = result.warnings;
+  $("warn").innerHTML = w.length ? `<div class="msg err">${w.map(x => "⚠ " + esc(x)).join("<br>")}</div>` : "";
+}
+
+$("btnRun").onclick = async () => {
+  data = await loadGroup(gid);
+  result = runLRP({
+    productCode: data.group.productCode, orderQty: settings.orderQty, dueDate: settings.dueDate,
+    simDate: settings.simDate, items: data.items, bom: data.bom,
+    defaults: { leadBuy: settings.leadBuy, leadMake: settings.leadMake }
+  });
+  if (result.errors.length) {
+    $("list").innerHTML = '<tr><td colspan="14">BOM 有錯誤，請先到「料件與 BOM」修正</td></tr>';
+    $("stats").innerHTML = "";
+    return showMsg("msg", result.errors.join("；"), "err");
+  }
+  if (!data.bom.length) return showMsg("msg", "還沒有 BOM 結構，請先到「料件與 BOM」建立", "err");
+  render();
+  const act = result.rows.filter(r => r.planned > 0);
+  try {
+    await setDoc(doc(db, "groups", gid, "results", "latest"), {
+      rows: result.rows, warnings: result.warnings,
+      orderQty: settings.orderQty, dueDate: settings.dueDate, simDate: settings.simDate,
+      summary: {
+        buy: act.filter(r => r.type === "採購").length, make: act.filter(r => r.type !== "採購").length,
+        over: act.filter(r => r.status === "已過期").length, urgent: act.filter(r => r.status === "緊急").length
+      },
+      runBy: currentUser.email, runAt: serverTimestamp()
+    });
+    showMsg("msg", "計算完成，結果已儲存（老師後台看得到）", "ok");
+    $("lastRun").textContent = "　上次計算：剛剛";
+  } catch (err) { showMsg("msg", "計算完成，但儲存失敗：" + errorText(err), "err"); }
+};
+
+$("btnCsv").onclick = () => {
+  if (!result) return showMsg("msg", "請先執行批次需求計劃", "err");
+  downloadCsv(`${groupLabel(gid)}_批次需求計劃_${settings.simDate}.csv`,
+    ["階", "料號", "名稱", "來源", "毛需求", "庫存", "淨需求", "建議量", "單位", "最低採購量", "批量", "前置天數", "需用日", "開工或下單日", "動作", "狀態"],
+    result.rows.map(r => [r.level, r.code, r.name, r.type, r.gross, r.stock, r.net, r.planned, r.unit, r.moq, r.lot, r.lead, r.needDate, r.startDate, r.action, r.status]));
+};
+</script>
+</body>
+</html>

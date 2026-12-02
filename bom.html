@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>料件與 BOM｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main class="wide">
+  <section class="card guide">
+    <details open>
+      <summary>拆解與填寫指引（第一次請先看）</summary>
+      <ol>
+        <li><b>拆開產品、拍照：</b>依「拆下來的順序」排好，每一個零件都拍照留存。</li>
+        <li><b>分階層：</b>產品（第 0 階）→ 可以整組拆下的組件（第 1 階）→ 最小零件（第 2 階以下）。</li>
+        <li><b>決定來源：</b>工廠自己組裝的＝<b>自製</b>（例如筆管組）；直接向供應商買的＝<b>採購</b>（例如彈簧、螺絲）。</li>
+        <li><b>編料號：</b>自製用 SA-001、SA-002…，採購用 RM-001、RM-002…；按「自動編號」即可。</li>
+        <li><b>先建料件主檔：</b>把每一個零件建一筆（名稱、單位、自製或採購）。</li>
+        <li><b>再建 BOM 結構：</b>選上階、下階和「每一個上階要用幾個」，例如 1 支筆用 1 個彈簧。</li>
+        <li><b>看樹狀圖檢查：</b>每個零件都要掛在產品底下；自製件一定要有下階。</li>
+      </ol>
+      <p class="muted">庫存、前置天數、最低採購量、批量由老師設定，學生不能修改。</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2 id="itemTitle">① 料件主檔：新增料件</h2>
+    <div class="row">
+      <div><label for="fType">來源 *</label><select id="fType"><option value="採購">採購（向供應商買）</option><option value="自製">自製（自己組裝）</option></select></div>
+      <div>
+        <label for="fCode">料號 *</label>
+        <div style="display:flex;gap:8px"><input id="fCode" placeholder="RM-001"><button id="btnAuto" class="secondary" type="button" style="margin:0;white-space:nowrap">自動編號</button></div>
+      </div>
+      <div><label for="fName">名稱 *</label><input id="fName" placeholder="例如 彈簧"></div>
+      <div><label for="fUnit">單位 *</label><input id="fUnit" value="個" list="units"></div>
+    </div>
+    <label for="fNote">規格／材質／備註</label>
+    <input id="fNote" placeholder="例如 不鏽鋼、長 2 cm">
+    <button id="btnSaveItem">儲存料件</button>
+    <button id="btnCancelItem" class="secondary hidden" type="button">取消修改</button>
+    <div id="itemMsg" class="msg"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>料號</th><th>名稱</th><th>單位</th><th>來源</th><th class="num">庫存</th><th class="num">前置天數</th><th class="num">最低採購量</th><th class="num">批量</th><th>備註</th><th></th></tr></thead>
+      <tbody id="itemList"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>② BOM 結構：誰用了誰、用幾個</h2>
+    <div class="row">
+      <div><label for="bParent">上階（產品或自製件）</label><select id="bParent"></select></div>
+      <div><label for="bChild">下階料件</label><select id="bChild"></select></div>
+      <div><label for="bQty">每 1 個上階用量</label><input id="bQty" type="number" min="0" step="any" value="1"></div>
+    </div>
+    <button id="btnAddBom">加入 BOM</button>
+    <div id="bomMsg" class="msg"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>上階</th><th>下階</th><th>下階名稱</th><th class="num">用量</th><th>單位</th><th></th></tr></thead>
+      <tbody id="bomList"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>③ 樹狀圖與檢查</h2>
+    <div id="tree" class="tree"></div>
+    <div id="checkMsg"></div>
+    <button id="btnCsv" class="secondary" type="button">匯出 BOM（CSV）</button>
+  </section>
+</main>
+<datalist id="units"><option>個</option><option>支</option><option>組</option><option>片</option><option>條</option><option>顆</option><option>ml</option><option>g</option><option>cm</option></datalist>
+
+<script type="module">
+import {
+  requirePage, db, doc, setDoc, addDoc, updateDoc, deleteDoc, collection, serverTimestamp,
+  getSettings, loadGroup, groupLabel, esc, fmtNum, showMsg, errorText, downloadCsv, currentUser
+} from "./common.js";
+import { runLRP } from "./lrp.js";
+
+const { gid } = await requirePage();
+const settings = await getSettings();
+const $ = id => document.getElementById(id);
+let data = await loadGroup(gid);
+let editing = null;
+
+const P =() => data.group.productCode;
+const typeClass = t => t === "成品" ? "t-FG" : t === "自製" ? "t-MAKE" : "t-BUY";
+const itemOf = code => data.items.find(i => i.code === code);
+
+async function reload() { data = await loadGroup(gid); render(); }
+
+// ---------------- 料件主檔 ----------------
+function nextCode() {
+  const prefix = $("fType").value === "自製" ? "SA-" : "RM-";
+  const max = data.items.filter(i => i.code.startsWith(prefix))
+    .map(i => parseInt(i.code.slice(prefix.length), 10) || 0).reduce((a, b) => Math.max(a, b), 0);
+  return prefix + String(max + 1).padStart(3, "0");
+}
+$("btnAuto").onclick = () => { $("fCode").value = nextCode(); };
+$("fType").onchange = () => { if (!editing) $("fCode").value = ""; };
+
+function resetItemForm() {
+  editing = null;
+  $("itemTitle").textContent = "① 料件主檔：新增料件";
+  $("fCode").disabled = false; $("btnAuto").disabled = false;
+  ["fCode", "fName", "fNote"].forEach(id => $(id).value = "");
+  $("fUnit").value = "個";
+  $("btnCancelItem").classList.add("hidden");
+}
+$("btnCancelItem").onclick = resetItemForm;
+
+$("btnSaveItem").onclick = async () => {
+  const code = $("fCode").value.trim().toUpperCase();
+  const name = $("fName").value.trim(), unit = $("fUnit").value.trim(), type = $("fType").value;
+  if (!code || !name || !unit) return showMsg("itemMsg", "料號、名稱、單位必填", "err");
+  if (!/^[A-Z0-9-]+$/.test(code)) return showMsg("itemMsg", "料號只能用英文、數字和「-」", "err");
+  if (code === P()) return showMsg("itemMsg", "這是產品料號，請到組別資料修改", "err");
+  if (!editing && itemOf(code)) return showMsg("itemMsg", `料號 ${code} 已經存在`, "err");
+  if (editing && type === "採購" && data.bom.some(b => b.parent === code)) {
+    return showMsg("itemMsg", "這個料件下面還有下階，不能改成採購件；請先刪除它的下階結構", "err");
+  }
+  try {
+    await setDoc(doc(db, "groups", gid, "items", code), {
+      code, name, unit, type, note: $("fNote").value.trim(), updatedBy: currentUser.email, updatedAt: serverTimestamp()
+    }, { merge: true });
+    showMsg("itemMsg", (editing ? "已修改 " : "已新增 ") + code + " " + name, "ok");
+    resetItemForm();
+    await reload();
+  } catch (err) { showMsg("itemMsg", errorText(err), "err"); }
+};
+
+function startEdit(code) {
+  const it = itemOf(code);
+  editing = code;
+  $("itemTitle").textContent = "① 料件主檔：修改 " + code;
+  $("fType").value = it.type; $("fCode").value = it.code; $("fCode").disabled = true; $("btnAuto").disabled = true;
+  $("fName").value = it.name; $("fUnit").value = it.unit; $("fNote").value = it.note || "";
+  $("btnCancelItem").classList.remove("hidden");
+  window.scrollTo({ top: $("itemTitle").offsetTop - 80, behavior: "smooth" });
+}
+
+async function delItem(code) {
+  if (data.bom.some(b => b.parent === code || b.child === code)) {
+    return showMsg("itemMsg", `${code} 還在 BOM 結構中，請先刪除相關的 BOM 行`, "err");
+  }
+  if (!confirm(`確定刪除料件 ${code}？`)) return;
+  try { await deleteDoc(doc(db, "groups", gid, "items", code)); await reload(); }
+  catch (err) { showMsg("itemMsg", errorText(err), "err"); }
+}
+
+// ---------------- BOM 結構 ----------------
+$("btnAddBom").onclick = async () => {
+  const parent = $("bParent").value, child = $("bChild").value, qty = Number($("bQty").value);
+  if (!parent || !child) return showMsg("bomMsg", "請選擇上階和下階", "err");
+  if (parent === child) return showMsg("bomMsg", "上階和下階不能相同", "err");
+  if (!(qty > 0)) return showMsg("bomMsg", "用量必須大於 0", "err");
+  // 先試算，避免造成循環
+  const test = runLRP({ productCode: P(), orderQty: 1, dueDate: settings.dueDate, simDate: settings.simDate,
+    items: data.items, bom: [...data.bom.filter(b => !(b.parent === parent && b.child === child)), { parent, child, qty }] });
+  if (test.errors.some(e => e.includes("循環"))) return showMsg("bomMsg", test.errors[0] + "，不能加入", "err");
+  try {
+    const same = data.bom.find(b => b.parent === parent && b.child === child);
+    if (same) await updateDoc(doc(db, "groups", gid, "bom", same.id), { qty, updatedBy: currentUser.email, updatedAt: serverTimestamp() });
+    else await addDoc(collection(db, "groups", gid, "bom"), { parent, child, qty, updatedBy: currentUser.email, updatedAt: serverTimestamp() });
+    showMsg("bomMsg", `${same ? "已更新" : "已加入"}：${parent} → ${child} × ${qty}`, "ok");
+    await reload();
+  } catch (err) { showMsg("bomMsg", errorText(err), "err"); }
+};
+
+async function delBom(id) {
+  try { await deleteDoc(doc(db, "groups", gid, "bom", id)); await reload(); }
+  catch (err) { showMsg("bomMsg", errorText(err), "err"); }
+}
+async function setQty(id, v) {
+  const qty = Number(v);
+  if (!(qty > 0)) return showMsg("bomMsg", "用量必須大於 0", "err");
+  try { await updateDoc(doc(db, "groups", gid, "bom", id), { qty, updatedBy: currentUser.email, updatedAt: serverTimestamp() }); await reload(); }
+  catch (err) { showMsg("bomMsg", errorText(err), "err"); }
+}
+
+// ---------------- 樹狀圖 ----------------
+function treeHtml() {
+  const kids = code => data.bom.filter(b => b.parent === code).sort((a, b) => a.child.localeCompare(b.child));
+  const lines = [];
+  (function walk(code, level, mult, path) {
+    const it = itemOf(code) || { name: "（料件主檔沒有這個料號）", unit: "", type: "" };
+    const pad = "&#160;".repeat(level * 6);
+    const qtyText = level === 0 ? "" : `　每台用 <b>${fmtNum(mult)}</b> ${esc(it.unit)}`;
+    lines.push(`<div>${pad}<span class="lv">第 ${level} 階</span><span class="pill ${typeClass(it.type)}">${esc(it.type || "?")}</span> ${esc(code)} ${esc(it.name)}${qtyText}</div>`);
+    if (path.includes(code)) { lines.push(`<div>${pad}⚠ 循環</div>`); return; }
+    for (const b of kids(code)) walk(b.child, level + 1, mult * Number(b.qty), [...path, code]);
+  })(P(), 0, 1, []);
+  return lines.join("");
+}
+
+// ---------------- 畫面 ----------------
+function render() {
+  const shown = v => v === undefined || v === null || v === "" ? '<span class="muted">未設定</span>' : fmtNum(v);
+  const leadShown = it => it.leadTime ?? null;
+  $("itemList").innerHTML = data.items.map(it => `
+    <tr>
+      <td>${esc(it.code)}</td><td>${esc(it.name)}</td><td>${esc(it.unit)}</td>
+      <td><span class="pill ${typeClass(it.type)}">${esc(it.type)}</span></td>
+      <td class="num">${shown(it.stock)}</td>
+      <td class="num">${leadShown(it) === null ? `<span class="muted">預設 ${it.type === "採購" ? settings.leadBuy : settings.leadMake}</span>` : fmtNum(it.leadTime)}</td>
+      <td class="num">${shown(it.moq)}</td><td class="num">${shown(it.lot)}</td>
+      <td>${esc(it.note)}</td>
+      <td>${it.type === "成品" ? '<span class="muted">在組別資料修改</span>' :
+        `<button class="small" data-edit="${esc(it.code)}">修改</button> <button class="small danger" data-delitem="${esc(it.code)}">刪除</button>`}</td>
+    </tr>`).join("") || '<tr><td colspan="10">還沒有料件</td></tr>';
+
+  const parents = data.items.filter(i => i.type === "成品" || i.type === "自製");
+  const keepP = $("bParent").value, keepC = $("bChild").value;
+  $("bParent").innerHTML = parents.map(i => `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)}</option>`).join("");
+  $("bChild").innerHTML = data.items.filter(i => i.type !== "成品")
+    .map(i => `<option value="${esc(i.code)}">${esc(i.code)} ${esc(i.name)}（${esc(i.type)}）</option>`).join("");
+  if (keepP) $("bParent").value = keepP;
+  if (keepC) $("bChild").value = keepC;
+
+  const sorted = [...data.bom].sort((a, b) => a.parent.localeCompare(b.parent) || a.child.localeCompare(b.child));
+  $("bomList").innerHTML = sorted.map(b => {
+    const c = itemOf(b.child) || {};
+    return `<tr><td>${esc(b.parent)}</td><td>${esc(b.child)}</td><td>${esc(c.name)}</td>
+      <td class="num"><input type="number" min="0" step="any" value="${esc(b.qty)}" data-qty="${esc(b.id)}"></td>
+      <td>${esc(c.unit)}</td><td><button class="small danger" data-delbom="${esc(b.id)}">刪除</button></td></tr>`;
+  }).join("") || '<tr><td colspan="6">還沒有 BOM 結構</td></tr>';
+
+  $("tree").innerHTML = treeHtml();
+  const chk = runLRP({ productCode: P(), orderQty: 1, dueDate: settings.dueDate, simDate: settings.simDate, items: data.items, bom: data.bom });
+  const list = [...chk.errors.map(e => "✖ " + e), ...chk.warnings.map(w => "⚠ " + w)];
+  $("checkMsg").innerHTML = list.length
+    ? `<div class="msg err">${list.map(esc).join("<br>")}</div>`
+    : (data.bom.length ? '<div class="msg ok">檢查通過：結構完整，可以到「批次需求計劃」計算</div>' : "");
+
+  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => startEdit(b.dataset.edit));
+  document.querySelectorAll("[data-delitem]").forEach(b => b.onclick = () => delItem(b.dataset.delitem));
+  document.querySelectorAll("[data-delbom]").forEach(b => b.onclick = () => delBom(b.dataset.delbom));
+  document.querySelectorAll("[data-qty]").forEach(inp => inp.onchange = () => setQty(inp.dataset.qty, inp.value));
+}
+
+$("btnCsv").onclick = () => {
+  downloadCsv(`${groupLabel(gid)}_BOM.csv`, ["上階料號", "上階名稱", "下階料號", "下階名稱", "用量", "單位", "來源"],
+    data.bom.map(b => { const p = itemOf(b.parent) || {}, c = itemOf(b.child) || {}; return [b.parent, p.name, b.child, c.name, b.qty, c.unit, c.type]; }));
+};
+
+if (data.group.productCode) render();
+else document.querySelector("main").innerHTML =
+  `<div class="card"><h2>請先填組別資料</h2><p>還沒有設定要拆解的產品。</p><a class="btn" href="group.html${location.search}">前往組別資料</a></div>`;
+</script>
+</body>
+</html>

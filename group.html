@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>組別資料｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main>
+  <section class="card">
+    <h2 id="title">組別資料</h2>
+    <p class="muted">第 1 步：填好組員和要拆解的產品，再到「料件與 BOM」建立物料清單。</p>
+    <div id="orderBox" class="note"></div>
+  </section>
+
+  <section class="card">
+    <h2>拆解的產品</h2>
+    <div class="row">
+      <div><label for="pName">產品名稱 *</label><input id="pName" placeholder="例如 按壓式原子筆"></div>
+      <div><label for="pCode">產品料號 *</label><input id="pCode" placeholder="FG-001"></div>
+      <div><label for="pUnit">單位</label><input id="pUnit" placeholder="支" list="units"></div>
+    </div>
+    <label for="pDesc">產品說明（品牌、型號、拆解心得）</label>
+    <input id="pDesc" placeholder="例如 某品牌 0.5mm 按壓式中性筆">
+  </section>
+
+  <section class="card">
+    <h2>組員</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>姓名 *</th><th>學號 *</th><th>分工</th><th></th></tr></thead>
+      <tbody id="members"></tbody>
+    </table></div>
+    <button id="btnAddMember" class="secondary" type="button">＋ 新增組員</button>
+    <br><button id="btnSave">儲存組別資料</button>
+    <div id="msg" class="msg"></div>
+  </section>
+</main>
+<datalist id="units"><option>個</option><option>支</option><option>台</option><option>組</option><option>片</option><option>條</option><option>顆</option><option>ml</option><option>g</option><option>cm</option></datalist>
+
+<script type="module">
+import {
+  requirePage, db, doc, setDoc, serverTimestamp, getSettings, loadGroup,
+  groupLabel, esc, fmtNum, showMsg, errorText, currentUser
+} from "./common.js";
+
+const { gid } = await requirePage();
+const settings = await getSettings();
+let { group, items, bom } = await loadGroup(gid);
+const $ = id => document.getElementById(id);
+
+$("title").textContent = `${groupLabel(gid)}｜組別資料`;
+$("orderBox").innerHTML = `本次訂單：<b>${fmtNum(settings.orderQty)}</b> 台，交期 <b>${esc(settings.dueDate)}</b>（由老師設定）`
+  + (group.teacherNote ? `<br>老師留言：${esc(group.teacherNote)}` : "");
+
+$("pName").value = group.productName || "";
+$("pCode").value = group.productCode || "FG-001";
+$("pUnit").value = group.productUnit || "個";
+$("pDesc").value = group.productDesc || "";
+
+let members = group.members && group.members.length ? group.members : [{ name: "", sid: "", role: "" }];
+function renderMembers() {
+  $("members").innerHTML = members.map((m, i) => `
+    <tr>
+      <td><input data-i="${i}" data-k="name" value="${esc(m.name)}" style="width:140px"></td>
+      <td><input data-i="${i}" data-k="sid" value="${esc(m.sid)}" style="width:140px"></td>
+      <td><input data-i="${i}" data-k="role" value="${esc(m.role)}" placeholder="例如 拆解拍照、建 BOM" style="width:260px"></td>
+      <td><button class="small danger" data-del="${i}" type="button">刪除</button></td>
+    </tr>`).join("");
+  document.querySelectorAll("#members input").forEach(inp => inp.oninput = () => { members[inp.dataset.i][inp.dataset.k] = inp.value; });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { members.splice(Number(b.dataset.del), 1); renderMembers(); });
+}
+renderMembers();
+$("btnAddMember").onclick = () => { members.push({ name: "", sid: "", role: "" }); renderMembers(); };
+
+$("btnSave").onclick = async () => {
+  const productName = $("pName").value.trim();
+  const productCode = $("pCode").value.trim().toUpperCase();
+  const productUnit = $("pUnit").value.trim() || "個";
+  const clean = members.map(m => ({ name: m.name.trim(), sid: m.sid.trim(), role: (m.role || "").trim() })).filter(m => m.name || m.sid);
+  if (!productName || !productCode) return showMsg("msg", "產品名稱和產品料號必填", "err");
+  if (!/^[A-Z0-9-]+$/.test(productCode)) return showMsg("msg", "料號只能用英文、數字和「-」", "err");
+  if (!clean.length || clean.some(m => !m.name || !m.sid)) return showMsg("msg", "每位組員都要有姓名和學號", "err");
+  const oldCode = group.productCode;
+  if (oldCode && oldCode !== productCode && bom.some(b => b.parent === oldCode)) {
+    return showMsg("msg", `已經有以 ${oldCode} 為上階的 BOM，不能直接改產品料號；請先到「料件與 BOM」刪除相關結構`, "err");
+  }
+  try {
+    await setDoc(doc(db, "groups", gid), {
+      productName, productCode, productUnit, productDesc: $("pDesc").value.trim(), members: clean,
+      updatedBy: currentUser.email, updatedAt: serverTimestamp()
+    }, { merge: true });
+    // 成品也要出現在料件主檔
+    await setDoc(doc(db, "groups", gid, "items", productCode), {
+      code: productCode, name: productName, unit: productUnit, type: "成品",
+      updatedBy: currentUser.email, updatedAt: serverTimestamp()
+    }, { merge: true });
+    ({ group, items, bom } = await loadGroup(gid));
+    members = group.members;
+    renderMembers();
+    showMsg("msg", "已儲存。下一步：到「料件與 BOM」建立物料清單", "ok");
+  } catch (err) {
+    showMsg("msg", errorText(err), "err");
+  }
+};
+</script>
+</body>
+</html>

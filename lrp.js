@@ -115,3 +115,37 @@ export function runLRP({ productCode, orderQty, dueDate, simDate, items, bom, de
   }
   return { rows, errors, warnings };
 }
+
+// =====================================================================
+//  練習模式：批改學生自己算的答案
+//  sub = { productCode, qty, due, simDate, defaults, snapshot:{items,bom}, answers:{料號:{gross,net,planned,start}} }
+//  每個料件批改 4 格：毛需求、淨需求、建議量、下單／開工日（不用下單＝空白）
+// =====================================================================
+export const PRACTICE_FIELDS = [
+  ["gross", "毛需求"], ["net", "淨需求"], ["planned", "建議量"], ["start", "下單／開工日"]
+];
+export function practiceKey(p) {
+  return runLRP({
+    productCode: p.productCode, orderQty: p.qty, dueDate: p.due, simDate: p.simDate,
+    items: p.snapshot.items, bom: p.snapshot.bom, defaults: p.defaults
+  });
+}
+export function gradePractice(sub) {
+  const key = practiceKey(sub);
+  let correct = 0, total = 0;
+  const rows = key.rows.map(r => {
+    const mine = (sub.answers || {})[r.code] || {};
+    const ans = { gross: r.gross, net: r.net, planned: r.planned, start: r.startDate };
+    const cells = {};
+    for (const [f] of PRACTICE_FIELDS) {
+      const m = mine[f];
+      let ok;
+      if (f === "start") ok = (m || "") === ans.start;
+      else ok = m !== "" && m !== null && m !== undefined && Math.abs(Number(m) - ans[f]) < 1e-6;
+      cells[f] = { mine: m ?? "", ans: ans[f], ok };
+      total++; if (ok) correct++;
+    }
+    return { ...r, cells };
+  });
+  return { rows, correct, total, errors: key.errors };
+}

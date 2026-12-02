@@ -55,13 +55,22 @@
 <script type="module">
 import {
   requirePage, db, doc, setDoc, getDoc, serverTimestamp, getSettings, loadGroup,
-  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, downloadCsv, currentUser
+  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, downloadCsv, currentUser, practiceOf
 } from "./common.js";
 import { runLRP, diffDays } from "./lrp.js";
 
-const { gid } = await requirePage();
+const { gid, isTeacher } = await requirePage();
 const settings = await getSettings();
 const $ = id => document.getElementById(id);
+
+// 練習開放中、答案還沒公布：學生暫時不能用系統計算（避免直接抄答案）
+const P = practiceOf(settings, gid);
+if (!isTeacher && P.round && P.open && !P.publish) {
+  document.querySelector("main").innerHTML = `<section class="card"><h2>批次需求計劃</h2>
+    <div class="note">老師正在進行練習（回合「${esc(P.round)}」），系統計算暫時關閉。<br>
+    請到 <a href="practice.html">練習</a> 頁自己算，老師公布答案後就會重新開放。</div></section>`;
+  throw 0;
+}
 let data = await loadGroup(gid);
 let result = null;
 

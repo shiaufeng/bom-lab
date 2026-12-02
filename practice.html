@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>練習｜BOM 與批次需求計劃實驗室</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<header id="appHeader"></header>
+<main class="wide">
+  <section class="card">
+    <h2 id="title">練習：自己算批次需求計劃</h2>
+    <div id="state"></div>
+    <div class="row" id="orderRow">
+      <div><label>產品</label><p id="oProduct" style="margin:0"></p></div>
+      <div><label>練習訂單數量（老師給的需求）</label><p id="oQty" style="margin:0"></p></div>
+      <div><label>交期</label><p id="oDue" style="margin:0"></p></div>
+      <div><label>今天（模擬日期）</label><p id="oSim" style="margin:0"></p></div>
+    </div>
+    <details style="margin-top:12px">
+      <summary>怎麼算？（提示）</summary>
+      <div class="formula">
+        ① 成品的毛需求＝訂單數量；成品的需用日＝交期<br>
+        ② 淨需求 ＝ 毛需求 − 庫存（小於 0 取 0）<br>
+        ③ 建議量 ＝ 淨需求，不足最低採購量補到最低量，再補成批量的整數倍<br>
+        ④ 下單／開工日 ＝ 需用日 − 前置天數（建議量是 0 就不用下單，日期留空白）<br>
+        ⑤ 下階毛需求 ＝ 上階建議量 × 用量（用在好幾個上階就加總）；下階需用日 ＝ 上階開工日（取最早）
+      </div>
+      <p class="muted">表格已經照「由上往下」的計算順序排好。日期用日曆天計算，不排除假日。</p>
+    </details>
+    <div id="msg" class="msg"></div>
+  </section>
+
+  <section class="card" id="sheetCard">
+    <h2 id="sheetTitle">作答表</h2>
+    <p class="muted" id="sheetHint">灰底是已知資料；白色格子請自己算出來填入。作答會自動暫存在這台電腦，交卷後就不能修改。</p>
+    <div class="table-wrap"><table class="practice">
+      <thead><tr>
+        <th>階</th><th>料號</th><th>名稱</th><th>來源</th><th>用在（上階 × 用量）</th>
+        <th class="num">庫存</th><th class="num">前置</th><th class="num">最低採購量</th><th class="num">批量</th>
+        <th class="num">毛需求</th><th class="num">淨需求</th><th class="num">建議量</th><th>下單／開工日</th>
+      </tr></thead>
+      <tbody id="sheet"></tbody>
+    </table></div>
+    <div id="score" style="margin-top:16px"></div>
+    <button id="btnSubmit">交卷</button>
+  </section>
+</main>
+
+<script type="module">
+import {
+  requirePage, db, doc, setDoc, getDoc, serverTimestamp, getSettings, loadGroup,
+  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser, practiceOf
+} from "./common.js";
+import { practiceKey, gradePractice, PRACTICE_FIELDS } from "./lrp.js";
+
+const { gid, isTeacher } = await requirePage();
+const settings = await getSettings();
+const P = practiceOf(settings, gid);
+const $ = id => document.getElementById(id);
+$("title").textContent = `${groupLabel(gid)}｜練習：自己算批次需求計劃`;
+
+const stateBox = (html, cls = "note") => { $("state").innerHTML = `<div class="${cls}">${html}</div>`; };
+const hideSheet = () => { $("sheetCard").classList.add("hidden"); $("orderRow").classList.add("hidden"); };
+
+if (!P.round) { stateBox("老師還沒有建立練習。"); hideSheet(); throw 0; }
+
+const ansId = `${P.round}_${currentUser.uid}`;
+let sub = null;
+if (!isTeacher) {
+  try {
+    const s = await getDoc(doc(db, "groups", gid, "answers", ansId));
+    if (s.exists()) sub = s.data();
+  } catch (err) { showMsg("msg", errorText(err), "err"); }
+}
+
+// 題目：交過卷就用交卷時的資料，否則用目前的 BOM 與老師參數
+let paper;
+if (sub) paper = sub;
+else {
+  const data = await loadGroup(gid);
+  paper = {
+    productCode: data.group.productCode, productName: data.group.productName, unit: data.group.productUnit || "個",
+    qty: P.qty, due: P.due, simDate: settings.simDate,
+    defaults: { leadBuy: settings.leadBuy, leadMake: settings.leadMake },
+    snapshot: {
+      items: data.items.map(i => ({ code: i.code, name: i.name, unit: i.unit, type: i.type,
+        stock: i.stock ?? null, leadTime: i.leadTime ?? null, moq: i.moq ?? null, lot: i.lot ?? null })),
+      bom: data.bom.map(b => ({ parent: b.parent, child: b.child, qty: Number(b.qty) }))
+    }
+  };
+}
+$("oProduct").textContent = paper.productCode ? `${paper.productCode} ${paper.productName || ""}` : "（尚未設定）";
+$("oQty").textContent = fmtNum(paper.qty) + " " + (paper.unit || "個");
+$("oDue").textContent = paper.due;
+$("oSim").textContent = paper.simDate;
+
+const key = practiceKey(paper);
+if (key.errors.length) {
+  stateBox("BOM 有錯誤，請先到「料件與 BOM」修正：" + esc(key.errors.join("；")), "msg err");
+  hideSheet(); throw 0;
+}
+
+const usedIn = code => paper.snapshot.bom.filter(b => b.child === code).map(b => `${b.parent} × ${fmtNum(b.qty)}`).join("、")
+  || (code === paper.productCode ? "訂單" : "");
+const draftKey = `practice_${ansId}`;
+let draft = {};
+try { draft = JSON.parse(localStorage.getItem(draftKey) || "{}"); } catch (e) { draft = {}; }
+
+// ---------- 畫表 ----------
+const mode = isTeacher ? "key" : !sub ? (P.open ? "answer" : "closed") : (P.publish ? "graded" : "submitted");
+const graded = mode === "graded" ? gradePractice(sub) : null;
+
+function knownCells(r) {
+  return `<td>${r.level}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${esc(r.type)}</td>
+    <td class="given">${esc(usedIn(r.code))}</td>
+    <td class="num given">${fmtNum(r.stock)}</td><td class="num given">${r.lead} 天</td>
+    <td class="num given">${r.moq ? fmtNum(r.moq) : "—"}</td><td class="num given">${r.lot > 1 ? fmtNum(r.lot) : "—"}</td>`;
+}
+function cellView(f, v) { return f === "start" ? (v || "（不用）") : (v === "" ? "（空白）" : fmtNum(v)); }
+
+$("sheet").innerHTML = key.rows.map((r, i) => {
+  let tail;
+  if (mode === "answer") {
+    const d = draft[r.code] || {};
+    tail = PRACTICE_FIELDS.map(([f]) => f === "start"
+      ? `<td><input type="date" data-code="${esc(r.code)}" data-f="start" value="${esc(d.start || "")}"></td>`
+      : `<td class="num"><input type="number" step="any" min="0" data-code="${esc(r.code)}" data-f="${f}" value="${esc(d[f] ?? "")}" style="width:110px"></td>`).join("");
+  } else if (mode === "key") {
+    tail = `<td class="num">${fmtNum(r.gross)}</td><td class="num">${fmtNum(r.net)}</td><td class="num">${fmtNum(r.planned)}</td><td>${r.startDate || "（不用）"}</td>`;
+  } else if (mode === "graded") {
+    const g = graded.rows[i].cells;
+    tail = PRACTICE_FIELDS.map(([f]) => {
+      const c = g[f];
+      return `<td class="${f === "start" ? "" : "num"} ${c.ok ? "ok-cell" : "bad-cell"}">${cellView(f, c.mine)}${c.ok ? "" : `<br><small>正解 ${cellView(f, c.ans)}</small>`}</td>`;
+    }).join("");
+  } else {
+    const a = (sub && sub.answers[r.code]) || {};
+    tail = PRACTICE_FIELDS.map(([f]) => `<td class="${f === "start" ? "" : "num"}">${sub ? cellView(f, a[f] ?? "") : ""}</td>`).join("");
+  }
+  return `<tr>${knownCells(r)}${tail}</tr>`;
+}).join("");
+
+// ---------- 各狀態說明 ----------
+if (mode === "key") {
+  stateBox(`老師檢視：這是${groupLabel(gid)}目前資料的<b>標準答案</b>（回合「${esc(P.round)}」${P.open ? "，開放作答中" : "，未開放"}${P.publish ? "，已公布" : ""}）。`);
+  $("sheetTitle").textContent = "標準答案"; $("sheetHint").textContent = "依目前的 BOM 與參數計算；學生交卷時的資料會另外保存，批改以交卷時為準。";
+  $("btnSubmit").classList.add("hidden");
+} else if (mode === "closed") {
+  stateBox("老師目前沒有開放作答。"); $("btnSubmit").classList.add("hidden");
+  $("sheet").innerHTML = '<tr><td colspan="13">開放後才能作答</td></tr>';
+} else if (mode === "submitted") {
+  stateBox(`你在 ${fmtTime(sub.submittedAt) || "剛剛"} 已交卷（回合「${esc(P.round)}」）。<b>老師公布答案後</b>才看得到對錯。`);
+  $("btnSubmit").classList.add("hidden"); $("sheetTitle").textContent = "你的作答";
+  $("sheetHint").textContent = "已交卷，作答已鎖住。";
+} else if (mode === "graded") {
+  stateBox(`答案已公布（回合「${esc(P.round)}」）。綠色＝答對，紅色＝答錯，下面小字是正解。`);
+  $("score").innerHTML = `<div class="stats"><div class="stat">得分<b>${graded.correct} / ${graded.total}</b></div>
+    <div class="stat">正確率<b>${Math.round(graded.correct / graded.total * 100)}%</b></div></div>`;
+  $("btnSubmit").classList.add("hidden"); $("sheetTitle").textContent = "批改結果";
+  $("sheetHint").textContent = "批改以你交卷當下的 BOM 與參數為準。";
+} else {
+  stateBox(`回合「${esc(P.round)}」開放作答中。請依老師給的需求，自己算出每個料件的毛需求、淨需求、建議量與下單日。`);
+}
+if (!isTeacher && !sub && P.publish) {
+  stateBox(`答案已公布，但你沒有在回合「${esc(P.round)}」交卷。`, "msg err");
+}
+
+// ---------- 作答與交卷 ----------
+function collect() {
+  const ans = {};
+  document.querySelectorAll("#sheet input").forEach(inp => {
+    const c = inp.dataset.code, f = inp.dataset.f;
+    ans[c] = ans[c] || {};
+    ans[c][f] = f === "start" ? inp.value : (inp.value === "" ? "" : Number(inp.value));
+  });
+  return ans;
+}
+document.querySelectorAll("#sheet input").forEach(inp => inp.oninput = () => {
+  try { localStorage.setItem(draftKey, JSON.stringify(collect())); } catch (e) { /* 無法暫存就算了 */ }
+});
+
+$("btnSubmit").onclick = async () => {
+  const answers = collect();
+  const blanks = [...document.querySelectorAll('#sheet input[type="number"]')].filter(i => i.value === "").length;
+  const msg = (blanks ? `還有 ${blanks} 格數字沒填（空白算錯）。\n` : "") + "交卷後不能修改，確定交卷？";
+  if (!confirm(msg)) return;
+  try {
+    await setDoc(doc(db, "groups", gid, "answers", ansId), {
+      ...paper, answers, round: P.round, uid: currentUser.uid, email: currentUser.email,
+      name: currentUser.displayName || currentUser.email, submittedAt: serverTimestamp()
+    });
+    try { localStorage.removeItem(draftKey); } catch (e) { /* 略 */ }
+    location.reload();
+  } catch (err) { showMsg("msg", "交卷失敗：" + errorText(err), "err"); }
+};
+</script>
+</body>
+</html>

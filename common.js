@@ -17,8 +17,16 @@ export { collection, doc, addDoc, setDoc, getDoc, getDocs, updateDoc, deleteDoc,
 
 export const DEFAULT_SETTINGS = {
   groupCount: 10, orderQty: 10000, dueDate: "2026-12-31",
-  simDate: new Date().toISOString().slice(0, 10), leadBuy: 7, leadMake: 2
+  simDate: new Date().toISOString().slice(0, 10), leadBuy: 7, leadMake: 2,
+  practice: { round: "", open: false, publish: false, qty: 500, due: "2026-12-31", groups: {} }
 };
+
+/** 某一組的練習設定（老師可以替個別組別指定不同的需求） */
+export function practiceOf(settings, gid) {
+  const p = { ...DEFAULT_SETTINGS.practice, ...(settings.practice || {}) };
+  const o = (p.groups || {})[gid] || {};
+  return { ...p, qty: Number(o.qty || p.qty), due: o.due || p.due };
+}
 
 export let currentUser = null;
 export let currentProfile = null;
@@ -54,9 +62,17 @@ export function errorText(err) {
     "auth/popup-closed-by-user": "Google 登入視窗被關閉了",
     "auth/cancelled-popup-request": "Google 登入視窗被關閉了",
     "auth/unauthorized-domain": "這個網址尚未加入 Firebase「已授權網域」",
-    "auth/operation-not-allowed": "Firebase 尚未啟用 Google 登入",
+    "auth/operation-not-allowed": "Firebase 尚未啟用這種登入方式（Google 或 電子郵件/密碼）",
     "auth/operation-not-supported-in-this-environment": "請用網址（例如 GitHub Pages）開啟系統，不能直接雙擊開檔",
     "auth/network-request-failed": "網路連線失敗",
+    "auth/invalid-email": "Email 格式不正確",
+    "auth/email-already-in-use": "這個 Email 已經註冊過，請直接登入（或用「忘記密碼」）",
+    "auth/weak-password": "密碼太短，至少 6 碼",
+    "auth/invalid-credential": "Email 或密碼錯誤",
+    "auth/wrong-password": "Email 或密碼錯誤",
+    "auth/user-not-found": "Email 或密碼錯誤",
+    "auth/too-many-requests": "嘗試太多次，請稍等幾分鐘再試",
+    "auth/account-exists-with-different-credential": "這個 Email 已用其他方式登入過，請改用原本的方式",
     "permission-denied": "沒有權限：請確認已選組別，且 Firestore 規則已發布"
   };
   return map[err.code] || ("發生錯誤：" + (err.code || err.message));
@@ -102,7 +118,7 @@ export function requirePage({ teacherOnly = false, needGroup = true } = {}) {
   return new Promise(resolve => {
     const stop = onAuthStateChanged(auth, async (user) => {
       stop();
-      if (!user) { location.href = "index.html"; return; }
+      if (!user || !user.emailVerified) { location.href = "index.html"; return; }
       currentUser = user;
       isTeacher = TEACHER_EMAILS.map(e => e.toLowerCase().trim()).includes((user.email || "").toLowerCase());
       try {
@@ -137,7 +153,7 @@ function renderHeader(gid) {
   const here = location.pathname.split("/").pop() || "index.html";
   const q = isTeacher && gid ? "?g=" + gid : "";
   const pages = [
-    ["group.html", "組別資料"], ["bom.html", "料件與 BOM"], ["lrp.html", "批次需求計劃"]
+    ["group.html", "組別資料"], ["bom.html", "料件與 BOM"], ["lrp.html", "批次需求計劃"], ["practice.html", "練習"]
   ];
   let links = "";
   if (isTeacher) links += `<a href="teacher.html" class="${here === "teacher.html" ? "active" : ""}">老師後台</a>`;

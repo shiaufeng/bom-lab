@@ -26,6 +26,45 @@
     <div id="setMsg" class="msg"></div>
   </section>
 
+  <!-- ===== 練習模式 ===== -->
+  <section class="card">
+    <h2>練習模式（學生自己算，交卷後鎖住）</h2>
+    <p class="muted">流程：設定需求 → 勾「開放作答」→ 學生交卷 → 檢視成績 → 勾「公布答案」學生才看得到對錯。
+      開放作答且未公布時，學生的「批次需求計劃」頁會暫時關閉，避免直接抄系統答案。</p>
+    <div class="row">
+      <div><label for="prRound">回合名稱</label><input id="prRound" placeholder="例如 練習1"></div>
+      <div><label for="prQty">練習訂單數量（預設給各組）</label><input id="prQty" type="number" min="1"></div>
+      <div><label for="prDue">練習交期</label><input id="prDue" type="date"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="prOpen"> 開放作答</label>
+    <label class="check"><input type="checkbox" id="prPublish"> 公布答案（學生看得到對錯與正解）</label>
+    <p class="muted">改成新的回合名稱＝開新一回合，學生可以重新作答；舊回合的成績會保留。今天（模擬日期）沿用課程設定。</p>
+    <details>
+      <summary>個別組別指定不同需求（空白＝用上面的預設）</summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>組別</th><th class="num">練習訂單數量</th><th>練習交期</th></tr></thead>
+        <tbody id="prGroups"></tbody>
+      </table></div>
+    </details>
+    <button id="btnSavePractice">儲存練習設定</button>
+    <div id="prMsg" class="msg"></div>
+
+    <h2 style="margin-top:20px">成績</h2>
+    <div class="row">
+      <div><label for="prViewRound">回合</label><input id="prViewRound"></div>
+      <div style="display:flex;align-items:flex-end;gap:8px">
+        <button id="btnLoadScores" class="secondary" type="button">讀取成績</button>
+        <button id="btnScoreCsv" class="secondary" type="button">匯出成績（CSV）</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>組別</th><th>姓名</th><th>Email</th><th>交卷時間</th><th class="num">練習需求</th><th class="num">得分</th><th class="num">正確率</th><th></th></tr></thead>
+      <tbody id="scores"><tr><td colspan="8">按「讀取成績」</td></tr></tbody>
+    </table></div>
+    <div id="scoreMsg" class="msg"></div>
+    <div id="scoreDetail"></div>
+  </section>
+
   <!-- ===== 各組總覽 ===== -->
   <section class="card">
     <h2>各組總覽</h2>
@@ -88,9 +127,9 @@
 <script type="module">
 import {
   requirePage, db, doc, setDoc, getDoc, getDocs, deleteDoc, collection, query, where, writeBatch, serverTimestamp,
-  getSettings, loadGroup, groupIds, groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser
+  getSettings, loadGroup, groupIds, groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser, downloadCsv
 } from "./common.js";
-import { runLRP } from "./lrp.js";
+import { runLRP, gradePractice, PRACTICE_FIELDS } from "./lrp.js";
 
 await requirePage({ teacherOnly: true, needGroup: false });
 const $ = id => document.getElementById(id);
@@ -246,6 +285,88 @@ async function loadAccounts() {
     catch (err) { showMsg("accMsg", errorText(err), "err"); }
   });
 }
+
+// ---------------- 練習模式 ----------------
+function fillPractice() {
+  const p = { round: "", open: false, publish: false, qty: 500, due: settings.dueDate, groups: {}, ...(settings.practice || {}) };
+  $("prRound").value = p.round; $("prQty").value = p.qty; $("prDue").value = p.due;
+  $("prOpen").checked = !!p.open; $("prPublish").checked = !!p.publish;
+  $("prViewRound").value = p.round;
+  $("prGroups").innerHTML = groupIds(settings.groupCount).map(g => {
+    const o = (p.groups || {})[g] || {};
+    return `<tr data-g="${g}"><td>${groupLabel(g)}</td>
+      <td class="num"><input data-f="qty" type="number" min="1" value="${o.qty || ""}" placeholder="${p.qty}" style="width:120px"></td>
+      <td><input data-f="due" type="date" value="${o.due || ""}"></td></tr>`;
+  }).join("");
+}
+fillPractice();
+$("btnSavePractice").onclick = async () => {
+  const round = $("prRound").value.trim();
+  const qty = Number($("prQty").value), due = $("prDue").value;
+  if (!round) return showMsg("prMsg", "請輸入回合名稱", "err");
+  if (!/^[^\/_]+$/.test(round)) return showMsg("prMsg", "回合名稱不能有 / 或 _", "err");
+  if (!(qty >= 1) || !due) return showMsg("prMsg", "請填練習訂單數量和交期", "err");
+  const groups = {};
+  document.querySelectorAll("#prGroups tr").forEach(tr => {
+    const q = tr.querySelector('[data-f="qty"]').value, d = tr.querySelector('[data-f="due"]').value;
+    if (q || d) groups[tr.dataset.g] = { ...(q ? { qty: Number(q) } : {}), ...(d ? { due: d } : {}) };
+  });
+  const practice = { round, qty, due, groups, open: $("prOpen").checked, publish: $("prPublish").checked };
+  try {
+    await setDoc(doc(db, "settings", "app"), { practice, updatedAt: serverTimestamp() }, { merge: true });
+    settings = await getSettings(); fillPractice();
+    showMsg("prMsg", `已儲存：回合「${round}」${practice.open ? "開放作答" : "未開放"}、${practice.publish ? "已公布答案" : "答案未公布"}`, "ok");
+  } catch (err) { showMsg("prMsg", errorText(err), "err"); }
+};
+
+let scoreRows = [];
+async function loadScores() {
+  const round = $("prViewRound").value.trim();
+  if (!round) return showMsg("scoreMsg", "請輸入回合名稱", "err");
+  $("scoreDetail").innerHTML = "";
+  try {
+    const lists = await Promise.all(groupIds(settings.groupCount).map(async gid => {
+      const snap = await getDocs(query(collection(db, "groups", gid, "answers"), where("round", "==", round)));
+      return snap.docs.map(d => ({ gid, id: d.id, sub: d.data() }));
+    }));
+    scoreRows = lists.flat().map(x => ({ ...x, g: gradePractice(x.sub) }));
+  } catch (err) { return showMsg("scoreMsg", errorText(err), "err"); }
+  $("scores").innerHTML = scoreRows.map((x, i) => `<tr>
+      <td>${groupLabel(x.gid)}</td><td>${esc(x.sub.name)}</td><td>${esc(x.sub.email)}</td><td>${fmtTime(x.sub.submittedAt)}</td>
+      <td class="num">${fmtNum(x.sub.qty)}</td><td class="num">${x.g.correct} / ${x.g.total}</td>
+      <td class="num">${x.g.total ? Math.round(x.g.correct / x.g.total * 100) : 0}%</td>
+      <td><button class="small secondary" data-view="${i}" type="button">檢視</button>
+        <button class="small danger" data-redo="${i}" type="button">退回重做</button></td></tr>`).join("")
+    || '<tr><td colspan="8">這個回合還沒有人交卷</td></tr>';
+  showMsg("scoreMsg", `回合「${round}」共 ${scoreRows.length} 份`, "ok");
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => showDetail(scoreRows[b.dataset.view]));
+  document.querySelectorAll("[data-redo]").forEach(b => b.onclick = async () => {
+    const x = scoreRows[b.dataset.redo];
+    if (!confirm(`刪除 ${x.sub.name} 的答卷，讓他重新作答？`)) return;
+    try { await deleteDoc(doc(db, "groups", x.gid, "answers", x.id)); loadScores(); }
+    catch (err) { showMsg("scoreMsg", errorText(err), "err"); }
+  });
+}
+function showDetail(x) {
+  const view = (f, v) => f === "start" ? (v || "（不用）") : (v === "" ? "（空白）" : fmtNum(v));
+  $("scoreDetail").innerHTML = `<h2 style="margin-top:16px">${groupLabel(x.gid)}｜${esc(x.sub.name)}｜${x.g.correct} / ${x.g.total}</h2>
+    <p class="muted">題目：${esc(x.sub.productCode)} ${esc(x.sub.productName || "")}，${fmtNum(x.sub.qty)} 個，交期 ${esc(x.sub.due)}，模擬日期 ${esc(x.sub.simDate)}（交卷當下的資料）</p>
+    <div class="table-wrap"><table class="practice"><thead><tr><th>階</th><th>料號</th><th>名稱</th>
+      ${PRACTICE_FIELDS.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>
+    ${x.g.rows.map(r => `<tr><td>${r.level}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td>
+      ${PRACTICE_FIELDS.map(([f]) => { const c = r.cells[f];
+        return `<td class="${c.ok ? "ok-cell" : "bad-cell"}">${view(f, c.mine)}${c.ok ? "" : `<br><small>正解 ${view(f, c.ans)}</small>`}</td>`; }).join("")}</tr>`).join("")}
+    </tbody></table></div>`;
+  $("scoreDetail").scrollIntoView({ behavior: "smooth" });
+}
+$("btnLoadScores").onclick = loadScores;
+$("btnScoreCsv").onclick = () => {
+  if (!scoreRows.length) return showMsg("scoreMsg", "請先讀取成績", "err");
+  downloadCsv(`練習成績_${$("prViewRound").value.trim()}.csv`,
+    ["組別", "姓名", "Email", "交卷時間", "練習需求", "答對格數", "總格數", "正確率"],
+    scoreRows.map(x => [groupLabel(x.gid), x.sub.name, x.sub.email, fmtTime(x.sub.submittedAt), x.sub.qty,
+      x.g.correct, x.g.total, (x.g.total ? Math.round(x.g.correct / x.g.total * 100) : 0) + "%"]));
+};
 
 loadOverview();
 loadParams();

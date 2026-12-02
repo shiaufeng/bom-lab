@@ -3,7 +3,7 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 function signedIn() {
-return request.auth != null;
+return request.auth != null && request.auth.token.email_verified == true;
 }
 function isTeacher() {
 return signedIn() && request.auth.token.email in ['shiaufeng68@gmail.com'];
@@ -40,8 +40,14 @@ allow update: if isTeacher() || (inGroup(gid) && request.resource.data.diff(reso
 allow delete: if isTeacher() || inGroup(gid);
 }
 
+match /answers/{id} {
+allow read: if isTeacher() || (inGroup(gid) && id.matches('.*_' + request.auth.uid));
+allow create: if inGroup(gid) && request.resource.data.uid == request.auth.uid && id == request.resource.data.round + '_' + request.auth.uid;
+allow delete: if isTeacher();
+}
+
 match /{sub}/{id} {
-allow read, write: if sub != 'items' && (isTeacher() || inGroup(gid));
+allow read, write: if sub in ['bom', 'results'] && (isTeacher() || inGroup(gid));
 }
 }
 }

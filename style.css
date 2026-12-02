@@ -88,3 +88,20 @@ tr.s-ok td { color: #8A8F99; }
 .guide li { margin-bottom: 6px; }
 details summary { cursor: pointer; font-weight: 700; color: var(--teal); }
 .formula { background: var(--dark); color: var(--mint); border-radius: 8px; padding: 12px 16px; font-size: 15px; line-height: 1.8; margin-top: 12px; }
+
+/* ---- 登入頁：Email ---- */
+.divider { display: flex; align-items: center; gap: 10px; margin: 20px 0 8px; color: #888; font-size: 14px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #ddd; }
+.tabs-mini { display: flex; gap: 6px; margin-bottom: 8px; }
+.tab-mini { flex: 1; background: #f1f1ee; color: #333; border: 1px solid #ddd; }
+.tab-mini.active { background: #1b6f63; color: #fff; border-color: #1b6f63; }
+button.link { background: none; border: none; color: #1b6f63; text-decoration: underline; padding: 6px 0; box-shadow: none; }
+
+/* ---- 練習模式 ---- */
+table.practice td.given { background: #f1f1ee; color: #444; }
+table.practice input { padding: 6px 8px; margin: 0; }
+td.ok-cell { background: #e3f4ea; color: #145c3a; }
+td.bad-cell { background: #fde8e2; color: #9a2f12; }
+td.bad-cell small { color: #555; }
+label.check { display: inline-flex; align-items: center; gap: 6px; margin: 10px 18px 4px 0; font-weight: 600; cursor: pointer; }
+label.check input { width: auto; margin: 0; }

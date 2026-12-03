@@ -55,7 +55,7 @@
 <script type="module">
 import {
   requirePage, db, doc, setDoc, getDoc, serverTimestamp, getSettings, loadGroup,
-  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, downloadCsv, currentUser, practiceOf
+  groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, downloadCsv, currentUser, practiceOf, orderOf
 } from "./common.js";
 import { runLRP, diffDays } from "./lrp.js";
 
@@ -65,6 +65,7 @@ const $ = id => document.getElementById(id);
 
 // 練習開放中、答案還沒公布：學生暫時不能用系統計算（避免直接抄答案）
 const P = practiceOf(settings, gid);
+const O = orderOf(settings, gid);
 if (!isTeacher && P.round && P.open && !P.publish) {
   document.querySelector("main").innerHTML = `<section class="card"><h2>批次需求計劃</h2>
     <div class="note">老師正在進行練習（回合「${esc(P.round)}」），系統計算暫時關閉。<br>
@@ -76,8 +77,8 @@ let result = null;
 
 $("title").textContent = `${groupLabel(gid)}｜批次需求計劃`;
 $("oProduct").textContent = data.group.productCode ? `${data.group.productCode} ${data.group.productName}` : "（尚未設定）";
-$("oQty").textContent = fmtNum(settings.orderQty) + " " + (data.group.productUnit || "台");
-$("oDue").textContent = settings.dueDate;
+$("oQty").textContent = fmtNum(O.qty) + " " + (data.group.productUnit || "台");
+$("oDue").textContent = O.due;
 $("oSim").textContent = settings.simDate;
 if (data.group.teacherNote) {
   $("teacherNote").textContent = "老師的情境說明：" + data.group.teacherNote;
@@ -122,7 +123,7 @@ function render() {
 $("btnRun").onclick = async () => {
   data = await loadGroup(gid);
   result = runLRP({
-    productCode: data.group.productCode, orderQty: settings.orderQty, dueDate: settings.dueDate,
+    productCode: data.group.productCode, orderQty: O.qty, dueDate: O.due,
     simDate: settings.simDate, items: data.items, bom: data.bom,
     defaults: { leadBuy: settings.leadBuy, leadMake: settings.leadMake }
   });
@@ -137,7 +138,7 @@ $("btnRun").onclick = async () => {
   try {
     await setDoc(doc(db, "groups", gid, "results", "latest"), {
       rows: result.rows, warnings: result.warnings,
-      orderQty: settings.orderQty, dueDate: settings.dueDate, simDate: settings.simDate,
+      orderQty: O.qty, dueDate: O.due, simDate: settings.simDate,
       summary: {
         buy: act.filter(r => r.type === "採購").length, make: act.filter(r => r.type !== "採購").length,
         over: act.filter(r => r.status === "已過期").length, urgent: act.filter(r => r.status === "緊急").length

@@ -15,12 +15,19 @@
     <h2>課程設定</h2>
     <div class="row">
       <div><label for="sCount">組數</label><input id="sCount" type="number" min="1" max="30"></div>
-      <div><label for="sQty">訂單數量（每組相同）</label><input id="sQty" type="number" min="1"></div>
-      <div><label for="sDue">交期</label><input id="sDue" type="date"></div>
+      <div><label for="sQty">訂單數量（各組預設）</label><input id="sQty" type="number" min="1"></div>
+      <div><label for="sDue">交期（各組預設）</label><input id="sDue" type="date"></div>
       <div><label for="sSim">今天（模擬日期）</label><input id="sSim" type="date"></div>
       <div><label for="sLeadBuy">預設採購前置（天）</label><input id="sLeadBuy" type="number" min="0"></div>
       <div><label for="sLeadMake">預設自製前置（天）</label><input id="sLeadMake" type="number" min="0"></div>
     </div>
+    <details>
+      <summary>個別組別指定不同的訂單數量、交期（空白＝用上面的預設）</summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>組別</th><th class="num">訂單數量</th><th>交期</th></tr></thead>
+        <tbody id="sGroups"></tbody>
+      </table></div>
+    </details>
     <button id="btnSaveSettings">儲存設定</button>
     <button id="btnToday" class="secondary" type="button">模擬日期設為今天</button>
     <div id="setMsg" class="msg"></div>
@@ -70,10 +77,11 @@
     <h2>各組總覽</h2>
     <button id="btnRefresh" class="secondary small" type="button">重新整理</button>
     <div class="table-wrap"><table>
-      <thead><tr><th>組別</th><th>產品</th><th class="num">組員</th><th class="num">登入帳號</th><th class="num">料件</th><th class="num">BOM 行</th>
+      <thead><tr><th>組別</th><th>產品</th><th class="num">訂單</th><th class="num">組員</th><th class="num">登入帳號</th><th class="num">料件</th><th class="num">BOM 行</th>
         <th>最近計算</th><th class="num">採購／製令</th><th class="num">已過期</th><th>開啟</th></tr></thead>
-      <tbody id="overview"><tr><td colspan="10">讀取中…</td></tr></tbody>
+      <tbody id="overview"><tr><td colspan="11">讀取中…</td></tr></tbody>
     </table></div>
+    <p class="muted">訂單數字旁有「＊」＝這一組有個別指定的訂單。</p>
   </section>
 
   <!-- ===== 物料參數與情境 ===== -->
@@ -127,7 +135,8 @@
 <script type="module">
 import {
   requirePage, db, doc, setDoc, getDoc, getDocs, deleteDoc, collection, query, where, writeBatch, serverTimestamp,
-  getSettings, loadGroup, groupIds, groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser, downloadCsv
+  getSettings, loadGroup, groupIds, groupLabel, esc, fmtNum, fmtTime, showMsg, errorText, currentUser, downloadCsv,
+  updateDoc, orderOf
 } from "./common.js";
 import { runLRP, gradePractice, PRACTICE_FIELDS } from "./lrp.js";
 
@@ -141,6 +150,13 @@ function fillSettings() {
   $("sCount").value = settings.groupCount; $("sQty").value = settings.orderQty;
   $("sDue").value = settings.dueDate; $("sSim").value = settings.simDate;
   $("sLeadBuy").value = settings.leadBuy; $("sLeadMake").value = settings.leadMake;
+  const orders = settings.orders || {};
+  $("sGroups").innerHTML = groupIds(Math.max(settings.groupCount, 1)).map(g => {
+    const o = orders[g] || {};
+    return `<tr data-g="${g}"><td>${groupLabel(g)}</td>
+      <td class="num"><input data-f="qty" type="number" min="1" value="${o.qty || ""}" placeholder="${settings.orderQty}" style="width:120px"></td>
+      <td><input data-f="due" type="date" value="${o.due || ""}"></td></tr>`;
+  }).join("");
 }
 fillSettings();
 $("btnToday").onclick = () => { $("sSim").value = new Date().toISOString().slice(0, 10); };
@@ -151,9 +167,15 @@ $("btnSaveSettings").onclick = async () => {
     leadBuy: Number($("sLeadBuy").value), leadMake: Number($("sLeadMake").value)
   };
   if (!(s.groupCount >= 1) || !(s.orderQty >= 1) || !s.dueDate || !s.simDate) return showMsg("setMsg", "請填完整", "err");
+  const orders = {};
+  document.querySelectorAll("#sGroups tr").forEach(tr => {
+    const q = tr.querySelector('[data-f="qty"]').value, d = tr.querySelector('[data-f="due"]').value;
+    if (q || d) orders[tr.dataset.g] = { ...(q ? { qty: Number(q) } : {}), ...(d ? { due: d } : {}) };
+  });
   try {
     await setDoc(doc(db, "settings", "app"), { ...s, updatedAt: serverTimestamp() }, { merge: true });
-    settings = await getSettings();
+    await updateDoc(doc(db, "settings", "app"), { orders });   // 整份覆蓋，清空的組別才會真的移除
+    settings = await getSettings(); fillSettings();
     showMsg("setMsg", "已儲存。學生重新整理頁面、重新計算後就會套用", "ok");
     fillGroupSelect(); loadOverview();
   } catch (err) { showMsg("setMsg", errorText(err), "err"); }
@@ -173,13 +195,16 @@ async function loadOverview() {
     } catch (err) { return { gid, error: errorText(err) }; }
   }));
   $("overview").innerHTML = rows.map(r => {
-    if (r.error) return `<tr><td>${groupLabel(r.gid)}</td><td colspan="9" class="muted">${esc(r.error)}</td></tr>`;
+    if (r.error) return `<tr><td>${groupLabel(r.gid)}</td><td colspan="10" class="muted">${esc(r.error)}</td></tr>`;
     const g = r.group, s = r.res && r.res.summary;
-    const stale = r.res && r.res.simDate !== settings.simDate ? '<br><span class="muted">日期已變更，需重算</span>' : "";
+    const O = orderOf(settings, r.gid);
+    const changed = r.res && (r.res.simDate !== settings.simDate || r.res.orderQty !== O.qty || r.res.dueDate !== O.due);
+    const stale = changed ? '<br><span class="muted">設定已變更，需重算</span>' : "";
     const q = "?g=" + r.gid;
     return `<tr>
       <td>${groupLabel(r.gid)}</td>
       <td>${g.productName ? esc(g.productCode + " " + g.productName) : '<span class="muted">未填</span>'}</td>
+      <td class="num">${fmtNum(O.qty)}${O.custom ? "＊" : ""}<br><span class="muted">${esc(O.due)}</span></td>
       <td class="num">${(g.members || []).length}</td><td class="num">${r.users}</td>
       <td class="num">${r.items.length}</td><td class="num">${r.bom.length}</td>
       <td>${r.res ? fmtTime(r.res.runAt) + stale : '<span class="muted">尚未計算</span>'}</td>
@@ -206,7 +231,7 @@ async function loadParams() {
   } catch (err) { return showMsg("paramMsg", errorText(err), "err"); }
   const g = cur.group;
   $("pgInfo").textContent = g.productName
-    ? `${g.productCode} ${g.productName}｜組員：${(g.members || []).map(m => m.name + "（" + m.sid + "）").join("、") || "未填"}`
+    ? `${g.productCode} ${g.productName}｜訂單 ${fmtNum(orderOf(settings, gid).qty)}，交期 ${orderOf(settings, gid).due}｜組員：${(g.members || []).map(m => m.name + "（" + m.sid + "）").join("、") || "未填"}`
     : "這一組還沒填產品資料";
   $("note").value = g.teacherNote || "";
   $("params").innerHTML = cur.items.map(it => `
@@ -233,7 +258,8 @@ $("btnApply").onclick = () => {
   let grossOf = {};
   if (act === "stockRand") {
     const zero = cur.items.map(i => ({ ...i, stock: 0 }));
-    const r = runLRP({ productCode: cur.group.productCode, orderQty: settings.orderQty, dueDate: settings.dueDate,
+    const O = orderOf(settings, cur.gid);
+    const r = runLRP({ productCode: cur.group.productCode, orderQty: O.qty, dueDate: O.due,
       simDate: settings.simDate, items: zero, bom: cur.bom, defaults: settings });
     if (r.errors.length) return showMsg("paramMsg", "這一組的 BOM 有錯誤，無法試算：" + r.errors[0], "err");
     r.rows.forEach(x => grossOf[x.code] = x.gross);
@@ -313,7 +339,8 @@ $("btnSavePractice").onclick = async () => {
   });
   const practice = { round, qty, due, groups, open: $("prOpen").checked, publish: $("prPublish").checked };
   try {
-    await setDoc(doc(db, "settings", "app"), { practice, updatedAt: serverTimestamp() }, { merge: true });
+    await setDoc(doc(db, "settings", "app"), { updatedAt: serverTimestamp() }, { merge: true });
+    await updateDoc(doc(db, "settings", "app"), { practice });
     settings = await getSettings(); fillPractice();
     showMsg("prMsg", `已儲存：回合「${round}」${practice.open ? "開放作答" : "未開放"}、${practice.publish ? "已公布答案" : "答案未公布"}`, "ok");
   } catch (err) { showMsg("prMsg", errorText(err), "err"); }

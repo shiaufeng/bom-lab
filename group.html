@@ -41,8 +41,8 @@
 
 <script type="module">
 import {
-  requirePage, db, doc, setDoc, serverTimestamp, getSettings, loadGroup,
-  groupLabel, esc, fmtNum, showMsg, errorText, currentUser
+  requirePage, db, doc, setDoc, deleteDoc, serverTimestamp, getSettings, loadGroup,
+  groupLabel, esc, fmtNum, showMsg, errorText, currentUser, orderOf
 } from "./common.js";
 
 const { gid } = await requirePage();
@@ -51,7 +51,8 @@ let { group, items, bom } = await loadGroup(gid);
 const $ = id => document.getElementById(id);
 
 $("title").textContent = `${groupLabel(gid)}｜組別資料`;
-$("orderBox").innerHTML = `本次訂單：<b>${fmtNum(settings.orderQty)}</b> 台，交期 <b>${esc(settings.dueDate)}</b>（由老師設定）`
+const O = orderOf(settings, gid);
+$("orderBox").innerHTML = `本次訂單：<b>${fmtNum(O.qty)}</b> ${esc(group.productUnit || "台")}，交期 <b>${esc(O.due)}</b>（由老師設定）`
   + (group.teacherNote ? `<br>老師留言：${esc(group.teacherNote)}` : "");
 
 $("pName").value = group.productName || "";
@@ -96,6 +97,10 @@ $("btnSave").onclick = async () => {
       code: productCode, name: productName, unit: productUnit, type: "成品",
       updatedBy: currentUser.email, updatedAt: serverTimestamp()
     }, { merge: true });
+    // 換了產品料號：舊的成品料號沒有 BOM 了，順手刪掉
+    if (oldCode && oldCode !== productCode) {
+      await deleteDoc(doc(db, "groups", gid, "items", oldCode));
+    }
     ({ group, items, bom } = await loadGroup(gid));
     members = group.members;
     renderMembers();

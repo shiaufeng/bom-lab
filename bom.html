@@ -206,7 +206,8 @@ function render() {
       <td class="num">${leadShown(it) === null ? `<span class="muted">預設 ${it.type === "採購" ? settings.leadBuy : settings.leadMake}</span>` : fmtNum(it.leadTime)}</td>
       <td class="num">${shown(it.moq)}</td><td class="num">${shown(it.lot)}</td>
       <td>${esc(it.note)}</td>
-      <td>${it.type === "成品" ? '<span class="muted">在組別資料修改</span>' :
+      <td>${it.type === "成品" && it.code === data.group.productCode ? '<span class="muted">在組別資料修改</span>' :
+        it.type === "成品" ? `<button class="small danger" data-delitem="${esc(it.code)}">刪除（舊產品）</button>` :
         `<button class="small" data-edit="${esc(it.code)}">修改</button> <button class="small danger" data-delitem="${esc(it.code)}">刪除</button>`}</td>
     </tr>`).join("") || '<tr><td colspan="10">還沒有料件</td></tr>';
 

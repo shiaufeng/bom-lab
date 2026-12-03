@@ -21,6 +21,12 @@ export const DEFAULT_SETTINGS = {
   practice: { round: "", open: false, publish: false, qty: 500, due: "2026-12-31", groups: {} }
 };
 
+/** 某一組的正式訂單（老師可以替個別組別指定不同數量、交期） */
+export function orderOf(settings, gid) {
+  const o = (settings.orders || {})[gid] || {};
+  return { qty: Number(o.qty || settings.orderQty), due: o.due || settings.dueDate, custom: !!(o.qty || o.due) };
+}
+
 /** 某一組的練習設定（老師可以替個別組別指定不同的需求） */
 export function practiceOf(settings, gid) {
   const p = { ...DEFAULT_SETTINGS.practice, ...(settings.practice || {}) };
@@ -68,7 +74,7 @@ export function errorText(err) {
     "auth/invalid-email": "Email 格式不正確",
     "auth/email-already-in-use": "這個 Email 已經註冊過，請直接登入（或用「忘記密碼」）",
     "auth/weak-password": "密碼太短，至少 6 碼",
-    "auth/invalid-credential": "Email 或密碼錯誤",
+    "auth/invalid-credential": "Email 或密碼錯誤。如果這個 Email 之前是用 Google 登入，請改按上面的「使用 Google 帳號登入」",
     "auth/wrong-password": "Email 或密碼錯誤",
     "auth/user-not-found": "Email 或密碼錯誤",
     "auth/too-many-requests": "嘗試太多次，請稍等幾分鐘再試",

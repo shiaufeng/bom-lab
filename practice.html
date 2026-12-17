@@ -77,7 +77,8 @@ if (!isTeacher) {
 
 // 題目：交過卷就用交卷時的資料，否則用目前的 BOM 與老師參數
 let paper;
-if (sub) paper = sub;
+const returned = !!(sub && sub.returned);   // 老師退回：帶著原本的答案重新作答
+if (sub && !returned) paper = sub;
 else {
   const data = await loadGroup(gid);
   paper = {
@@ -107,10 +108,11 @@ const usedIn = code => paper.snapshot.bom.filter(b => b.child === code).map(b =>
 const draftKey = `practice_${ansId}`;
 let draft = {};
 try { draft = JSON.parse(localStorage.getItem(draftKey) || "{}"); } catch (e) { draft = {}; }
+if (returned && !Object.keys(draft).length) draft = sub.answers || {};
 
 // ---------- 畫表 ----------
 const preview = isTeacher && new URLSearchParams(location.search).get("view") === "student";
-const mode = isTeacher ? (preview ? "preview" : "key") : !sub ? (P.open ? "answer" : "closed") : (P.publish ? "graded" : "submitted");
+const mode = isTeacher ? (preview ? "preview" : "key") : (!sub || returned) ? (P.open ? "answer" : "closed") : (P.publish ? "graded" : "submitted");
 const graded = mode === "graded" ? gradePractice(sub) : null;
 
 function knownCells(r) {
@@ -172,6 +174,9 @@ if (mode === "preview") {
 } else {
   stateBox(`回合「${esc(P.round)}」開放作答中。請依老師給的需求，自己算出每個料件的毛需求、淨需求、建議量與下單日。`);
 }
+if (mode === "answer" && returned) {
+  stateBox(`老師把你的答卷<b>退回重做</b>（回合「${esc(P.round)}」）。上次的答案已經幫你填回去，修改後再按「交卷」。`, "msg err");
+}
 if (!isTeacher && !sub && P.publish) {
   stateBox(`答案已公布，但你沒有在回合「${esc(P.round)}」交卷。`, "msg err");
 }
@@ -198,7 +203,7 @@ $("btnSubmit").onclick = async () => {
   try {
     await setDoc(doc(db, "groups", gid, "answers", ansId), {
       ...paper, answers, round: P.round, uid: currentUser.uid, email: currentUser.email,
-      name: currentUser.displayName || currentUser.email, submittedAt: serverTimestamp()
+      name: currentUser.displayName || currentUser.email, submittedAt: serverTimestamp(), returned: false
     });
     try { localStorage.removeItem(draftKey); } catch (e) { /* 略 */ }
     location.reload();

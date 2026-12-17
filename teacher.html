@@ -367,17 +367,17 @@ async function loadScores() {
   } catch (err) { return showMsg("scoreMsg", errorText(err), "err"); }
   $("scores").innerHTML = scoreRows.map((x, i) => `<tr>
       <td>${groupLabel(x.gid)}</td><td>${esc(x.sub.name)}</td><td>${esc(x.sub.email)}</td><td>${fmtTime(x.sub.submittedAt)}</td>
-      <td class="num">${fmtNum(x.sub.qty)}</td><td class="num">${x.g.correct} / ${x.g.total}</td>
-      <td class="num">${x.g.total ? Math.round(x.g.correct / x.g.total * 100) : 0}%</td>
+      <td class="num">${fmtNum(x.sub.qty)}</td><td class="num">${x.sub.returned ? '<span class="muted">已退回</span>' : `${x.g.correct} / ${x.g.total}`}</td>
+      <td class="num">${x.sub.returned ? "—" : (x.g.total ? Math.round(x.g.correct / x.g.total * 100) : 0) + "%"}</td>
       <td><button class="small secondary" data-view="${i}" type="button">檢視</button>
-        <button class="small danger" data-redo="${i}" type="button">退回重做</button></td></tr>`).join("")
+        ${x.sub.returned ? "" : `<button class="small danger" data-redo="${i}" type="button">退回重做</button>`}</td></tr>`).join("")
     || '<tr><td colspan="8">這個回合還沒有人交卷</td></tr>';
   showMsg("scoreMsg", `回合「${round}」共 ${scoreRows.length} 份`, "ok");
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => showDetail(scoreRows[b.dataset.view]));
   document.querySelectorAll("[data-redo]").forEach(b => b.onclick = async () => {
     const x = scoreRows[b.dataset.redo];
-    if (!confirm(`刪除 ${x.sub.name} 的答卷，讓他重新作答？`)) return;
-    try { await deleteDoc(doc(db, "groups", x.gid, "answers", x.id)); loadScores(); }
+    if (!confirm(`退回 ${x.sub.name} 的答卷？學生打開練習頁時，上次的答案會自動填回，修改後再交卷。`)) return;
+    try { await updateDoc(doc(db, "groups", x.gid, "answers", x.id), { returned: true, returnedAt: serverTimestamp() }); loadScores(); }
     catch (err) { showMsg("scoreMsg", errorText(err), "err"); }
   });
 }

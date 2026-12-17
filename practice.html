@@ -109,7 +109,8 @@ let draft = {};
 try { draft = JSON.parse(localStorage.getItem(draftKey) || "{}"); } catch (e) { draft = {}; }
 
 // ---------- 畫表 ----------
-const mode = isTeacher ? "key" : !sub ? (P.open ? "answer" : "closed") : (P.publish ? "graded" : "submitted");
+const preview = isTeacher && new URLSearchParams(location.search).get("view") === "student";
+const mode = isTeacher ? (preview ? "preview" : "key") : !sub ? (P.open ? "answer" : "closed") : (P.publish ? "graded" : "submitted");
 const graded = mode === "graded" ? gradePractice(sub) : null;
 
 function knownCells(r) {
@@ -127,6 +128,10 @@ $("sheet").innerHTML = key.rows.map((r, i) => {
     tail = PRACTICE_FIELDS.map(([f]) => f === "start"
       ? `<td><input type="date" data-code="${esc(r.code)}" data-f="start" value="${esc(d.start || "")}"></td>`
       : `<td class="num"><input type="number" step="any" min="0" data-code="${esc(r.code)}" data-f="${f}" value="${esc(d[f] ?? "")}" style="width:110px"></td>`).join("");
+  } else if (mode === "preview") {
+    tail = PRACTICE_FIELDS.map(([f]) => f === "start"
+      ? `<td><input type="date" disabled></td>`
+      : `<td class="num"><input type="number" disabled style="width:110px"></td>`).join("");
   } else if (mode === "key") {
     tail = `<td class="num">${fmtNum(r.gross)}</td><td class="num">${fmtNum(r.net)}</td><td class="num">${fmtNum(r.planned)}</td><td>${r.startDate || "（不用）"}</td>`;
   } else if (mode === "graded") {
@@ -143,8 +148,12 @@ $("sheet").innerHTML = key.rows.map((r, i) => {
 }).join("");
 
 // ---------- 各狀態說明 ----------
-if (mode === "key") {
-  stateBox(`老師檢視：這是${groupLabel(gid)}目前資料的<b>標準答案</b>（回合「${esc(P.round)}」${P.open ? "，開放作答中" : "，未開放"}${P.publish ? "，已公布" : ""}）。`);
+const toggle = `<br><a href="practice.html?g=${gid}${preview ? "" : "&view=student"}">${preview ? "→ 切換到標準答案" : "→ 切換到學生看到的作答表"}</a>`;
+if (mode === "preview") {
+  stateBox(`老師檢視：這是${groupLabel(gid)}學生看到的<b>作答表</b>：練習需求 ${fmtNum(paper.qty)}、交期 ${esc(paper.due)}。白色格子是學生要自己算、自己填的。` + toggle);
+  $("sheetTitle").textContent = "學生看到的作答表"; $("btnSubmit").classList.add("hidden");
+} else if (mode === "key") {
+  stateBox(`老師檢視：這是${groupLabel(gid)}目前資料的<b>標準答案</b>（回合「${esc(P.round)}」${P.open ? "，開放作答中" : "，未開放"}${P.publish ? "，已公布" : ""}）。練習需求 ${fmtNum(paper.qty)}、交期 ${esc(paper.due)}。` + toggle);
   $("sheetTitle").textContent = "標準答案"; $("sheetHint").textContent = "依目前的 BOM 與參數計算；學生交卷時的資料會另外保存，批改以交卷時為準。";
   $("btnSubmit").classList.add("hidden");
 } else if (mode === "closed") {

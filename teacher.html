@@ -215,7 +215,7 @@ async function loadOverview() {
       <td>${r.res ? fmtTime(r.res.runAt) + stale : '<span class="muted">尚未計算</span>'}</td>
       <td class="num">${s ? s.buy + "／" + s.make : "—"}</td>
       <td class="num">${s ? (s.over ? `<b style="color:var(--warn)">${s.over}</b>` : 0) : "—"}</td>
-      <td><a href="group.html${q}">組別</a>｜<a href="bom.html${q}">BOM</a>｜<a href="lrp.html${q}">計算</a></td></tr>`;
+      <td><a href="group.html${q}">組別</a>｜<a href="bom.html${q}">BOM</a>｜<a href="lrp.html${q}">計算</a>｜<a href="practice.html${q}">練習</a></td></tr>`;
   }).join("");
 }
 $("btnRefresh").onclick = loadOverview;

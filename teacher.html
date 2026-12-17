@@ -21,7 +21,7 @@
       <div><label for="sLeadBuy">預設採購前置（天）</label><input id="sLeadBuy" type="number" min="0"></div>
       <div><label for="sLeadMake">預設自製前置（天）</label><input id="sLeadMake" type="number" min="0"></div>
     </div>
-    <details>
+    <details id="sGroupsBox">
       <summary>個別組別指定不同的訂單數量、交期（空白＝用上面的預設）</summary>
       <div class="table-wrap"><table>
         <thead><tr><th>組別</th><th class="num">訂單數量</th><th>交期</th></tr></thead>
@@ -46,7 +46,7 @@
     <label class="check"><input type="checkbox" id="prOpen"> 開放作答</label>
     <label class="check"><input type="checkbox" id="prPublish"> 公布答案（學生看得到對錯與正解）</label>
     <p class="muted">改成新的回合名稱＝開新一回合，學生可以重新作答；舊回合的成績會保留。今天（模擬日期）沿用課程設定。</p>
-    <details>
+    <details id="prGroupsBox">
       <summary>個別組別指定不同需求（空白＝用上面的預設）</summary>
       <div class="table-wrap"><table>
         <thead><tr><th>組別</th><th class="num">練習訂單數量</th><th>練習交期</th></tr></thead>
@@ -157,6 +157,11 @@ function fillSettings() {
       <td class="num"><input data-f="qty" type="number" min="1" value="${o.qty || ""}" placeholder="${settings.orderQty}" style="width:120px"></td>
       <td><input data-f="due" type="date" value="${o.due || ""}"></td></tr>`;
   }).join("");
+  // 有個別設定就自動展開，並在標題顯示數量
+  const n = Object.keys(orders).length;
+  if (n) $("sGroupsBox").open = true;
+  $("sGroupsBox").querySelector("summary").textContent =
+    `個別組別指定不同的訂單數量、交期（空白＝用上面的預設）${n ? `｜目前 ${n} 組有個別設定` : ""}`;
 }
 fillSettings();
 $("btnToday").onclick = () => { $("sSim").value = new Date().toISOString().slice(0, 10); };
@@ -326,6 +331,8 @@ function fillPractice() {
   }).join("");
 }
 fillPractice();
+{ const n = Object.keys((settings.practice || {}).groups || {}).length;
+  if (n) $("prGroupsBox").open = true; }
 $("btnSavePractice").onclick = async () => {
   const round = $("prRound").value.trim();
   const qty = Number($("prQty").value), due = $("prDue").value;

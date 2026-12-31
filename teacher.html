@@ -72,6 +72,28 @@
     <div id="scoreDetail"></div>
   </section>
 
+  <!-- ===== 全班名單 ===== -->
+  <section class="card">
+    <h2>全班組員名單與分組核對</h2>
+    <p class="muted">組員名單來自各組在「組別資料」填的姓名、學號。貼上或匯入學生名單後，系統用<b>學號</b>比對，找出還沒分到組的同學。</p>
+    <div class="row">
+      <div style="flex:2"><label for="rosterText">學生名單（從 Excel 複製「學號、姓名」兩欄直接貼上，一行一人）</label>
+        <textarea id="rosterText" rows="6" style="width:100%;font-family:inherit;font-size:15px;padding:8px" placeholder="11333215	陳柏勻&#10;11333224	陳泊宇"></textarea></div>
+      <div style="flex:1"><label for="rosterFile">或匯入 CSV 檔</label><input id="rosterFile" type="file" accept=".csv,.txt">
+        <p class="muted">Excel 另存新檔選「CSV UTF-8」。第一列是標題也沒關係。</p></div>
+    </div>
+    <button id="btnCheckRoster">比對名單</button>
+    <button id="btnRosterCsv" class="secondary" type="button">匯出組員名單（CSV）</button>
+    <div id="rosterMsg" class="msg"></div>
+    <div id="rosterStats" class="stats"></div>
+    <div id="rosterMissing"></div>
+    <h3 style="margin-top:16px">各組組員</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>組別</th><th>姓名</th><th>學號</th><th>分工</th><th>核對</th></tr></thead>
+      <tbody id="rosterList"><tr><td colspan="5">讀取中…</td></tr></tbody>
+    </table></div>
+  </section>
+
   <!-- ===== 各組總覽 ===== -->
   <section class="card">
     <h2>各組總覽</h2>
@@ -182,7 +204,7 @@ $("btnSaveSettings").onclick = async () => {
     await updateDoc(doc(db, "settings", "app"), { orders });   // 整份覆蓋，清空的組別才會真的移除
     settings = await getSettings(); fillSettings();
     showMsg("setMsg", "已儲存。學生重新整理頁面、重新計算後就會套用", "ok");
-    fillGroupSelect(); loadOverview();
+    fillGroupSelect(); loadOverview(); loadMembers();
   } catch (err) { showMsg("setMsg", errorText(err), "err"); }
 };
 
@@ -401,6 +423,88 @@ $("btnScoreCsv").onclick = () => {
     scoreRows.map(x => [groupLabel(x.gid), x.sub.name, x.sub.email, fmtTime(x.sub.submittedAt), x.sub.qty,
       x.g.correct, x.g.total, (x.g.total ? Math.round(x.g.correct / x.g.total * 100) : 0) + "%"]));
 };
+
+// ---------------- 全班名單 ----------------
+let members = [];          // { gid, name, sid, role }
+let roster = null;         // 匯入的學生名單 { sid, name }
+const normSid = x => String(x || "").trim().toUpperCase().replace(/\s/g, "");
+function parseRoster(text) {
+  const out = [], seen = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const cells = line.split(/[\t,，;；]|\s{2,}| (?=\S)/).map(c => c.trim().replace(/^"|"$/g, "")).filter(Boolean);
+    const sidIdx = cells.findIndex(c => /^[A-Za-z]?\d{5,}[A-Za-z]?$/.test(c));
+    if (sidIdx < 0) continue;                       // 標題列或空白列
+    const sid = normSid(cells[sidIdx]);
+    if (seen.has(sid)) continue;
+    seen.add(sid);
+    const name = cells.filter((c, i) => i !== sidIdx && !/^\d+$/.test(c))[0] || "";
+    out.push({ sid, name });
+  }
+  return out;
+}
+async function loadMembers() {
+  const gids = groupIds(settings.groupCount);
+  const docs = await Promise.all(gids.map(g => getDoc(doc(db, "groups", g)).catch(() => null)));
+  members = [];
+  docs.forEach((d, i) => {
+    const g = d && d.exists() ? d.data() : {};
+    (g.members || []).forEach(m => members.push({ gid: gids[i], name: m.name || "", sid: m.sid || "", role: m.role || "" }));
+  });
+  renderRoster();
+}
+function renderRoster() {
+  const inRoster = roster ? new Map(roster.map(r => [r.sid, r])) : null;
+  const sidCount = {};
+  members.forEach(m => { const k = normSid(m.sid); if (k) sidCount[k] = (sidCount[k] || 0) + 1; });
+  const check = m => {
+    const k = normSid(m.sid);
+    if (!k) return '<span class="pill p-over">未填學號</span>';
+    if (sidCount[k] > 1) return '<span class="pill p-over">重複分組</span>';
+    if (!inRoster) return "";
+    const r = inRoster.get(k);
+    if (!r) return '<span class="pill p-urgent">不在名單</span>';
+    if (r.name && m.name && r.name !== m.name) return `<span class="pill p-urgent">姓名不同（名單：${esc(r.name)}）</span>`;
+    return '<span class="pill p-ok">相符</span>';
+  };
+  $("rosterList").innerHTML = members.map(m => `<tr><td>${groupLabel(m.gid)}</td><td>${esc(m.name)}</td><td>${esc(m.sid)}</td><td>${esc(m.role)}</td><td>${check(m)}</td></tr>`).join("")
+    || '<tr><td colspan="5">各組還沒有填組員</td></tr>';
+  if (!roster) { $("rosterStats").innerHTML = ""; $("rosterMissing").innerHTML = ""; return; }
+  const assigned = new Set(members.map(m => normSid(m.sid)));
+  const missing = roster.filter(r => !assigned.has(r.sid));
+  const extra = members.filter(m => normSid(m.sid) && !inRoster.has(normSid(m.sid)));
+  const dup = Object.values(sidCount).filter(n => n > 1).length;
+  $("rosterStats").innerHTML = `
+    <div class="stat">名單人數<b>${roster.length}</b></div>
+    <div class="stat">已分組<b>${roster.length - missing.length}</b></div>
+    <div class="stat ${missing.length ? "bad" : ""}">尚未分組<b>${missing.length}</b></div>
+    <div class="stat ${extra.length ? "bad" : ""}">不在名單<b>${extra.length}</b></div>
+    <div class="stat ${dup ? "bad" : ""}">重複分組<b>${dup}</b></div>`;
+  $("rosterMissing").innerHTML = missing.length
+    ? `<h3 style="margin-top:16px">尚未分組的同學（${missing.length} 人）</h3>
+       <div class="table-wrap"><table><thead><tr><th>學號</th><th>姓名</th></tr></thead><tbody>
+       ${missing.map(r => `<tr class="s-urgent"><td>${esc(r.sid)}</td><td>${esc(r.name)}</td></tr>`).join("")}</tbody></table></div>`
+    : '<div class="msg ok" style="display:block">名單上的同學都已經分到組了</div>';
+}
+function useRoster(text) {
+  const list = parseRoster(text);
+  if (!list.length) return showMsg("rosterMsg", "讀不到學號。請確認每一行有學號（至少 5 碼數字）和姓名", "err");
+  roster = list;
+  try { localStorage.setItem("bomlab_roster", text); } catch (e) { /* 無法記住就算了 */ }
+  showMsg("rosterMsg", `已讀入 ${list.length} 位學生（只存在這台電腦的瀏覽器，不會給學生看到）`, "ok");
+  renderRoster();
+}
+$("btnCheckRoster").onclick = () => useRoster($("rosterText").value);
+$("rosterFile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  $("rosterText").value = text; useRoster(text);
+};
+$("btnRosterCsv").onclick = () => {
+  if (!members.length) return showMsg("rosterMsg", "各組還沒有填組員", "err");
+  downloadCsv("組員名單.csv", ["組別", "姓名", "學號", "分工"], members.map(m => [groupLabel(m.gid), m.name, m.sid, m.role]));
+};
+try { const t = localStorage.getItem("bomlab_roster"); if (t) { $("rosterText").value = t; roster = parseRoster(t); } } catch (e) { /* 略 */ }
+loadMembers();
 
 loadOverview();
 loadParams();
